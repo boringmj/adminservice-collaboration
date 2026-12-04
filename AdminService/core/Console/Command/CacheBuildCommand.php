@@ -456,7 +456,8 @@ final class CacheBuildCommand extends AbstractCommand {
         }
         $metadata=new ContainerMetadata(new ReflectionCache(),$this->config,$store);
         $before=$force?null:$metadata->inspect();
-        if($force&&!$store->invalidate('container'))
+        // 过期或损坏的缓存必须整份重建: 预热只覆盖当前可达的类, 旧条目可能指向已删除的类或被零探测信任
+        if(($force||($before['status']??null)!=='valid')&&!$store->invalidate('container'))
             return array(
                 'status'=>'failed',
                 'reason'=>'无法删除容器缓存',

@@ -9,6 +9,8 @@ use AdminService\Config\Bootstrapper;
 use AdminService\Config\Env;
 use AdminService\Config\Repository;
 use AdminService\Console\Command\CacheBuildCommand;
+use AdminService\ContainerMetadata;
+use AdminService\ReflectionCache;
 use AdminService\Console\Command\CacheClearCommand;
 use AdminService\Console\Command\CacheStatusCommand;
 use AdminService\Console\Input;
@@ -23,6 +25,8 @@ use Tests\Fixtures\RouteCacheController;
 
 use function AdminService\env_reset;
 use function array_column;
+use function basename;
+use function clearstatcache;
 use function copy;
 use function file_get_contents;
 use function file_put_contents;
@@ -37,6 +41,7 @@ use function realpath;
 use function rmdir;
 use function scandir;
 use function sha1;
+use function sha1_file;
 use function str_ends_with;
 use function symlink;
 use function sys_get_temp_dir;
@@ -382,6 +387,72 @@ class CacheCommandTest extends TestCase {
         } finally {
             file_put_contents($file,$original);
         }
+    }
+
+    /**
+     * 回归: 缓存含已移除类的条目时, 重建应整份刷新而不是保留旧指纹
+     *
+     * - 预热只覆盖当前可达的类, 已删除类的条目会一直保留, 使缓存永久过期
+     *
+     * @return void
+     */
+    public function testContainerBuildDropsEntriesForRemovedClasses(): void {
+        $command=new CacheBuildCommand(new Bootstrapper(),$this->config);
+        $this->assertSame(0,$command->execute(new Input(array('container','--force')),Output::buffer()));
+
+        // 伪造一条指向已移除类的旧条目
+        $removed='Tests\\CacheTemp\\Removed'.uniqid();
+        $source=$this->dir.'/'.basename(str_replace('\\','/',$removed)).'.php';
+        file_put_contents($source,"<?php\n");
+        $cache_file=$this->dir.'/cache/compile/container.cache.php';
+        $cached=include $cache_file;
+        $cached['payload']['classes'][$removed]=array(
+            'files'=>array($source=>sha1_file($source)),
+            'properties'=>array(),
+            'setters'=>array(),
+            'methods'=>array(),
+            'params'=>array()
+        );
+        file_put_contents($cache_file,"<?php\n\nreturn ".var_export($cached,true).";\n");
+        file_put_contents($source,"<?php\n// changed\n");
+        clearstatcache(true,$source);
+
+        $output=Output::buffer();
+        $this->assertSame(0,$command->execute(new Input(array('container')),$output));
+        $this->assertStringContainsString('已构建',$output->stdout());
+        $this->assertStringNotContainsString($removed,(string)file_get_contents($cache_file));
+        $this->assertSame('valid',(new ContainerMetadata(new ReflectionCache(),$this->config))->inspect()['status']);
+    }
+
+    /**
+     * 回归: 零探测模式下源文件变化后, 重建仍应刷新条目指纹
+     *
+     * @return void
+     */
+    public function testContainerBuildRefreshesFingerprintsInZeroProbeMode(): void {
+        $short='ContainerBuildStale'.uniqid();
+        $class='Tests\\CacheTemp\\'.$short;
+        $source=$this->dir.'/'.$short.'.php';
+        $body=function(string $property) use ($short): string {
+            return "<?php\nnamespace Tests\\CacheTemp;\n\nuse base\\Attribute\\AutowireProperty;\n\nclass {$short} {\n    #[AutowireProperty(\\stdClass::class)]\n    public mixed \${$property}=null;\n}\n";
+        };
+        file_put_contents($source,$body('dependency'));
+        require $source;
+
+        $this->config->put('app.classes',array(RouteCacheController::class,$class));
+        $this->config->put('app.debug',false);
+        $this->config->put('cache.compile.mode','auto');
+
+        $command=new CacheBuildCommand(new Bootstrapper(),$this->config);
+        $this->assertSame(0,$command->execute(new Input(array('container','--force')),Output::buffer()));
+
+        file_put_contents($source,$body('dependencz'));
+        clearstatcache(true,$source);
+
+        $output=Output::buffer();
+        $this->assertSame(0,$command->execute(new Input(array('container')),$output));
+        $this->assertStringContainsString('已构建',$output->stdout());
+        $this->assertSame('valid',(new ContainerMetadata(new ReflectionCache(),$this->config))->inspect()['status']);
     }
 
     /**

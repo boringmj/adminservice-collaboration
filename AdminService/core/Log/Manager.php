@@ -135,9 +135,14 @@ final class Manager {
                 $written=@file_put_contents($path,$content,FILE_APPEND|LOCK_EX);
                 if($written===false)
                     $written=@file_put_contents($path,$content,FILE_APPEND);
-                if($written===false||$written<strlen($content)) {
+                if($written===false) {
                     // 目录可能在运行期被删除: 下轮重新检查并创建
                     unset($this->directories[$dir]);
+                    throw new LogException('日志写入失败: '.$path);
+                }
+                if($written<strlen($content)) {
+                    // 短写已落盘前缀, 缓冲只留未写入部分, 重试时接续追加不重复
+                    $this->buffers[$channel]=substr($content,$written);
                     throw new LogException('日志写入失败: '.$path);
                 }
                 unset($this->buffers[$channel],$this->lines[$channel]);

@@ -171,7 +171,7 @@ final class Application {
         // 同时把这份配置设为门面的当前配置(替换容器里按实现类名登记的那份);
         // 必须排在 `App::setInstance()` 之后 —— `setRepository()` 换的是"当前容器"里的登记
         Config::setRepository($this->config);
-        // 日志门面绑定本次应用的配置; 旧缓冲随管理器重建丢弃, 调用方应在请求边界先刷盘
+        // 日志门面绑定本次应用的配置; 旧缓冲替换前先落盘, 失败回落 PHP 错误日志
         Log::configure($this->config);
         $this->initialized=true;
         return $this;

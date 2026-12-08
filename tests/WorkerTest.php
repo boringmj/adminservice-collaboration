@@ -36,6 +36,7 @@ use Tests\Fixtures\InitThrowingSession;
 use Tests\Fixtures\RenderProbeController;
 use Tests\Fixtures\RenderScopeProcessor;
 use Tests\Fixtures\StreamProbeController;
+use Tests\Fixtures\ThrowingHasInstanceContainer;
 use Tests\Fixtures\ThrowingSession;
 
 use function AdminService\env_reset;
@@ -497,6 +498,57 @@ class WorkerTest extends TestCase {
                 unlink($log_dir.'/worker_test.log');
             if(is_dir($log_dir))
                 rmdir($log_dir);
+        }
+    }
+
+    /**
+     * 测试: 状态解析自身抛错时仍返回错误响应并完成收尾
+     *
+     * - 异常分支里解析 HTTP 状态失败不能让异常逃出 `handle()`, 收尾与日志出口照常执行
+     *
+     * @return void
+     */
+    public function testStatusResolutionFailureStillReturnsErrorResponse(): void {
+        $old_config=Config::repository();
+        $old_app=App::hasInstance()?App::getInstance():null;
+        $log=tempnam(sys_get_temp_dir(),'worker_status_log_');
+        $old_log=ini_set('error_log',$log);
+        $route=tempnam(sys_get_temp_dir(),'worker_status_route_');
+        file_put_contents($route,"<?php\nreturn function(\\AdminService\\Router\\Router \$router): void {\n"
+            ."\$router->get('/status-boom',function(): string {\n"
+            ."\\Tests\\Fixtures\\ThrowingHasInstanceContainer::\$armed=true;\n"
+            ."throw new \\RuntimeException('route boom');\n"
+            ."});\n"
+            ."};\n");
+        $configs=Config::all();
+        $configs['route']['files']=array($route);
+        $configs['app']['debug']=false;
+        $config=Config::new($configs);
+        $app=(new Application(new ThrowingHasInstanceContainer(new Container()),$config))->init();
+        $worker=new Worker($app);
+        Error::reset();
+        Error::setContainer(null);
+        Error::setInitialized(false);
+        try {
+            $response=$worker->handle(RequestFactory::create('GET','/status-boom'));
+            $this->assertSame(500,$response->status());
+            $this->assertSame('Internal Server Error',$response->body());
+            $error_log=(string)file_get_contents($log);
+            $this->assertStringContainsString('route boom',$error_log);
+            $this->assertStringContainsString('container hasInstance failed',$error_log);
+        } finally {
+            ThrowingHasInstanceContainer::$armed=false;
+            $worker->shutdown();
+            if($old_app!==null)
+                App::setInstance($old_app);
+            if($old_config!==null)
+                Config::setRepository($old_config);
+            if($old_log!==false)
+                ini_set('error_log',$old_log);
+            if(is_file($log))
+                unlink($log);
+            if(is_file($route))
+                unlink($route);
         }
     }
 

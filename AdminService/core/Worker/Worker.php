@@ -121,8 +121,14 @@ final class Worker {
             // 渲染阶段同样处于请求上下文内: 响应处理器经门面读取请求级配置与容器
             $response=$this->emitResponse($context,$core_response,$core_request);
         } catch(Throwable $e) {
-            // 4xx 是预期结果, 由错误出口按 warning 记录, 不再写系统错误日志
-            if(Error::statusFor($e,$context?->container())>=500)
+            // 4xx 是预期结果, 由错误出口按 warning 记录, 不再写系统错误日志; 状态解析自身失败按 5xx 记录并继续生成错误响应
+            $server_error=true;
+            try {
+                $server_error=Error::statusFor($e,$context?->container())>=500;
+            } catch(Throwable $status_failure) {
+                error_log('Worker status resolution failed: '.get_class($status_failure).': '.$status_failure->getMessage());
+            }
+            if($server_error)
                 error_log('Worker request failed: '.get_class($e).': '.$e->getMessage());
             try {
                 $response=$context===null
@@ -239,7 +245,6 @@ final class Worker {
         Throwable $e,
         ?RequestContext $context=null
     ): WorkerResponse {
-        $status=Error::statusFor($e,$context?->container());
         // 请求上下文仍在时按错误出口渲染并写日志; 上下文缺失(启动失败等)同样走错误出口
         if($context!==null) {
             try {

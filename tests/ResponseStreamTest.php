@@ -5,7 +5,7 @@ namespace Tests;
 use PHPUnit\Framework\TestCase;
 
 use AdminService\Config\Repository;
-use AdminService\HttpError;
+use AdminService\Http\HttpError;
 use AdminService\HttpRequest;
 use AdminService\Response;
 use AdminService\ResponseProcessor\Http;

@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 use AdminService\App;
 use AdminService\Config;
 use AdminService\Exception;
-use AdminService\HttpError;
+use AdminService\Http\HttpError;
 use AdminService\HttpRequest;
 use AdminService\Response;
 use AdminService\ResponseProcessor\Json;

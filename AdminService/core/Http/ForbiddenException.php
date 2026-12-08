@@ -1,12 +1,12 @@
 <?php
 
-namespace AdminService\exception;
+namespace AdminService\Http;
 
 /**
  * 403 Forbidden
  *
  * @access public
- * @package AdminService\exception
+ * @package AdminService\Http
  * @version 1.0.0
  */
 final class ForbiddenException extends HttpException {

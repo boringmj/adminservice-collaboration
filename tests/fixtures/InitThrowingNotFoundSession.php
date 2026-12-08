@@ -2,7 +2,7 @@
 
 namespace Tests\Fixtures;
 
-use AdminService\exception\NotFoundException;
+use AdminService\Http\NotFoundException;
 use base\AbstractSession;
 
 /**

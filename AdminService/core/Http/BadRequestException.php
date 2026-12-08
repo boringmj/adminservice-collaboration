@@ -1,15 +1,15 @@
 <?php
 
-namespace AdminService\exception;
+namespace AdminService\Http;
 
 /**
- * 422 Unprocessable Content
+ * 400 Bad Request
  *
  * @access public
- * @package AdminService\exception
+ * @package AdminService\Http
  * @version 1.0.0
  */
-final class UnprocessableEntityException extends HttpException {
+final class BadRequestException extends HttpException {
 
     /**
      * 构造方法
@@ -28,7 +28,7 @@ final class UnprocessableEntityException extends HttpException {
         array $data=array(),
         ?\Throwable $previous=null
     ) {
-        parent::__construct($message,422,$headers,$error_code,$data,$previous);
+        parent::__construct($message,400,$headers,$error_code,$data,$previous);
     }
 
 }

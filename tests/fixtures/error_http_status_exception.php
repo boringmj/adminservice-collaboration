@@ -9,7 +9,7 @@
 require dirname(__DIR__,2).'/vendor/autoload.php';
 
 use AdminService\Error;
-use AdminService\exception\InvalidInputException;
+use AdminService\Http\InvalidInputException;
 
 Error::register(null,false);
 Error::handleException(new InvalidInputException('bad input',100401,array('json_error'=>4)));

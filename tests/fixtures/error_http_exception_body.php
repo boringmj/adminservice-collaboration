@@ -9,7 +9,7 @@
 require dirname(__DIR__,2).'/vendor/autoload.php';
 
 use AdminService\Error;
-use AdminService\exception\NotFoundException;
+use AdminService\Http\NotFoundException;
 
 Error::register(null,false);
 Error::handleException(new NotFoundException('missing record'));

@@ -1,6 +1,6 @@
 <?php
 
-namespace AdminService\exception;
+namespace AdminService\Http;
 
 use function implode;
 
@@ -8,7 +8,7 @@ use function implode;
  * 405 Method Not Allowed
  *
  * @access public
- * @package AdminService\exception
+ * @package AdminService\Http
  * @version 1.0.0
  */
 final class MethodNotAllowedException extends HttpException {

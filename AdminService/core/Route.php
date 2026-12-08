@@ -2,6 +2,7 @@
 
 namespace AdminService;
 use AdminService\Config\Repository;
+use AdminService\Http\HttpError;
 use base\Attribute\AutowireProperty;
 use base\ConfigInterface;
 use base\Container as ContainerContract;

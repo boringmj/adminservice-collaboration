@@ -1,6 +1,6 @@
 <?php
 
-namespace AdminService\exception;
+namespace AdminService\Http;
 
 use AdminService\Exception;
 use base\HttpStatusExceptionInterface;
@@ -18,7 +18,7 @@ use function str_contains;
  * - 子类固定状态码; 动态响应头用子类提供的工厂方法
  *
  * @access public
- * @package AdminService\exception
+ * @package AdminService\Http
  * @version 1.0.0
  */
 class HttpException extends Exception implements HttpStatusExceptionInterface {

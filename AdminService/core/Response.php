@@ -10,6 +10,7 @@ use base\CookieOptions;
 use base\Request;
 use base\Response as BaseResponse;
 use AdminService\ResponseProcessor\Http;
+use AdminService\Http\HttpError;
 use AdminService\exception\ClientDisconnectedException;
 
 use function array_keys;

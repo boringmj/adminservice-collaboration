@@ -11,13 +11,13 @@ use AdminService\Config\Repository;
 use AdminService\Container;
 use AdminService\Error;
 use AdminService\Exception;
+use AdminService\Http\NotFoundException;
 use AdminService\NativeSession;
 use AdminService\RequestContext;
 use AdminService\Response;
 use AdminService\Worker\RequestFactory;
 use AdminService\Worker\Worker;
 use AdminService\Worker\WorkerResponse;
-use AdminService\exception\NotFoundException;
 use base\AbstractInputProcessor;
 use base\AbstractSession;
 use base\Controller;
@@ -448,8 +448,8 @@ class WorkerTest extends TestCase {
         $route=tempnam(sys_get_temp_dir(),'worker_route_');
         $log_dir=sys_get_temp_dir().'/adminservice_worker_log_'.uniqid();
         file_put_contents($route,"<?php\nreturn function(\\AdminService\\Router\\Router \$router): void {\n"
-            ."\$router->get('/not-found',function(): string { throw new \\AdminService\\exception\\NotFoundException('no such user'); });\n"
-            ."\$router->get('/wrong-method',function(): string { throw \\AdminService\\exception\\MethodNotAllowedException::forAllowed(array('GET','PUT')); });\n"
+            ."\$router->get('/not-found',function(): string { throw new \\AdminService\\Http\\NotFoundException('no such user'); });\n"
+            ."\$router->get('/wrong-method',function(): string { throw \\AdminService\\Http\\MethodNotAllowedException::forAllowed(array('GET','PUT')); });\n"
             ."};\n");
         mkdir($log_dir);
         $configs=Config::all();

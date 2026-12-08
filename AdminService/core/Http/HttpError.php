@@ -1,6 +1,6 @@
 <?php
 
-namespace AdminService;
+namespace AdminService\Http;
 
 use base\Response;
 

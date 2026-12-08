@@ -1,6 +1,6 @@
 <?php
 
-namespace AdminService\exception;
+namespace AdminService\Http;
 
 use InvalidArgumentException;
 
@@ -8,7 +8,7 @@ use InvalidArgumentException;
  * 429 Too Many Requests
  *
  * @access public
- * @package AdminService\exception
+ * @package AdminService\Http
  * @version 1.0.0
  */
 final class TooManyRequestsException extends HttpException {

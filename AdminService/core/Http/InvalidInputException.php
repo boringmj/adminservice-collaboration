@@ -1,6 +1,6 @@
 <?php
 
-namespace AdminService\exception;
+namespace AdminService\Http;
 
 use AdminService\Exception;
 use base\HttpStatusExceptionInterface;

@@ -3,7 +3,7 @@
 namespace AdminService;
 use base\ConfigInterface;
 
-use AdminService\exception\HttpException;
+use AdminService\Http\HttpException;
 use base\Error as BaseError;
 use base\Container as ContainerContract;
 use base\ExecutionFlow;

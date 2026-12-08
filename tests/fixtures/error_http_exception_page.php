@@ -9,7 +9,7 @@
 require dirname(__DIR__,2).'/vendor/autoload.php';
 
 use AdminService\Error;
-use AdminService\exception\HttpException;
+use AdminService\Http\HttpException;
 
 Error::register(null,false);
 Error::handleException(new HttpException('server boom',500));

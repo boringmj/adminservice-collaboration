@@ -2,7 +2,7 @@
 
 namespace AdminService;
 
-use AdminService\exception\InvalidInputException;
+use AdminService\Http\InvalidInputException;
 use base\AbstractInputProcessor;
 
 use function is_array;

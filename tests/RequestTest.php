@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 use AdminService\App;
 use AdminService\Config;
-use AdminService\exception\InvalidInputException;
+use AdminService\Http\InvalidInputException;
 use AdminService\HttpRequest;
 use base\HttpStatusExceptionInterface;
 

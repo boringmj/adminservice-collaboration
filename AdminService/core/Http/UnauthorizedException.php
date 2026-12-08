@@ -1,12 +1,12 @@
 <?php
 
-namespace AdminService\exception;
+namespace AdminService\Http;
 
 /**
  * 401 Unauthorized
  *
  * @access public
- * @package AdminService\exception
+ * @package AdminService\Http
  * @version 1.0.0
  */
 final class UnauthorizedException extends HttpException {

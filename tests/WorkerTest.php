@@ -17,6 +17,7 @@ use AdminService\Response;
 use AdminService\Worker\RequestFactory;
 use AdminService\Worker\Worker;
 use AdminService\Worker\WorkerResponse;
+use AdminService\exception\NotFoundException;
 use base\AbstractInputProcessor;
 use base\AbstractSession;
 use base\Controller;
@@ -30,6 +31,7 @@ use Fiber;
 use ReflectionProperty;
 use RuntimeException;
 use Tests\Fixtures\FakePdo;
+use Tests\Fixtures\InitThrowingNotFoundSession;
 use Tests\Fixtures\InitThrowingSession;
 use Tests\Fixtures\RenderProbeController;
 use Tests\Fixtures\RenderScopeProcessor;
@@ -42,6 +44,7 @@ use function file_get_contents;
 use function file_put_contents;
 use function is_dir;
 use function is_file;
+use function json_decode;
 use function mkdir;
 use function rmdir;
 use function sys_get_temp_dir;
@@ -267,6 +270,10 @@ class WorkerTest extends TestCase {
         try {
             $response=$worker->handle(RequestFactory::create('GET','/demo/index/index'));
             $this->assertSame(500,$response->status());
+            $headers=array_change_key_case($response->headers(),CASE_LOWER);
+            $this->assertStringContainsString('text/html',(string)($headers['content-type'][0]??''));
+            $this->assertSame('true',(string)($headers['is-error'][0]??''));
+            $this->assertNotSame('',$response->body());
             $property=new ReflectionProperty(Error::class,'states');
             $property->setAccessible(true);
             $states=$property->getValue();
@@ -277,6 +284,45 @@ class WorkerTest extends TestCase {
                 App::setInstance($old_app);
             if($old_config!==null)
                 Config::setRepository($old_config);
+        }
+    }
+
+    /**
+     * 测试: 请求装配阶段抛 4xx 时返回简短正文
+     *
+     * @return void
+     */
+    public function testBootFailureClientExceptionReturnsConciseResponse(): void {
+        $old_config=Config::repository();
+        $old_app=App::hasInstance()?App::getInstance():null;
+        $log=tempnam(sys_get_temp_dir(),'worker_boot_log_');
+        $old_log=ini_set('error_log',$log);
+        $configs=Config::all();
+        $configs['session']['class']=InitThrowingNotFoundSession::class;
+        $configs['session']['start']=true;
+        $config=Config::new($configs);
+        $app=(new Application(new Container(),$config))->init();
+        $worker=new Worker($app);
+        Error::reset();
+        Error::setContainer(null);
+        Error::setInitialized(false);
+        try {
+            $response=$worker->handle(RequestFactory::create('GET','/demo/index/index'));
+            $headers=array_change_key_case($response->headers(),CASE_LOWER);
+            $this->assertSame(404,$response->status());
+            $this->assertStringContainsString('text/plain',(string)($headers['content-type'][0]??''));
+            $this->assertSame('true',(string)($headers['is-error'][0]??''));
+            $this->assertSame('session not found',$response->body());
+        } finally {
+            $worker->shutdown();
+            if($old_app!==null)
+                App::setInstance($old_app);
+            if($old_config!==null)
+                Config::setRepository($old_config);
+            if($old_log!==false)
+                ini_set('error_log',$old_log);
+            if(is_file($log))
+                unlink($log);
         }
     }
 
@@ -375,6 +421,70 @@ class WorkerTest extends TestCase {
 
             $log=(string)file_get_contents($log_dir.'/worker_test.log');
             $this->assertStringContainsString('worker boom',$log);
+        } finally {
+            $worker->shutdown();
+            if($old_app!==null)
+                App::setInstance($old_app);
+            if($old_config!==null)
+                Config::setRepository($old_config);
+            if(is_file($route))
+                unlink($route);
+            if(is_file($log_dir.'/worker_test.log'))
+                unlink($log_dir.'/worker_test.log');
+            if(is_dir($log_dir))
+                rmdir($log_dir);
+        }
+    }
+
+    /**
+     * 测试: 4xx 预期异常返回简短正文
+     *
+     * @return void
+     */
+    public function testClientExceptionReturnsConciseResponse(): void {
+        $old_config=Config::repository();
+        $old_app=App::hasInstance()?App::getInstance():null;
+        $route=tempnam(sys_get_temp_dir(),'worker_route_');
+        $log_dir=sys_get_temp_dir().'/adminservice_worker_log_'.uniqid();
+        file_put_contents($route,"<?php\nreturn function(\\AdminService\\Router\\Router \$router): void {\n"
+            ."\$router->get('/not-found',function(): string { throw new \\AdminService\\exception\\NotFoundException('no such user'); });\n"
+            ."\$router->get('/wrong-method',function(): string { throw \\AdminService\\exception\\MethodNotAllowedException::forAllowed(array('GET','PUT')); });\n"
+            ."};\n");
+        mkdir($log_dir);
+        $configs=Config::all();
+        $configs['route']['files']=array($route);
+        $configs['log']['path']=$log_dir;
+        $configs['log']['default_file']='worker_test';
+        $configs['app']['debug']=false;
+        $config=Config::new($configs);
+        $app=(new Application(new Container(),$config))->init();
+        $worker=new Worker($app);
+        try {
+            $response=$worker->handle(RequestFactory::create('GET','/not-found'));
+            $headers=array_change_key_case($response->headers(),CASE_LOWER);
+            $this->assertSame(404,$response->status());
+            $this->assertStringContainsString('text/plain',(string)($headers['content-type'][0]??''));
+            $this->assertSame('true',(string)($headers['is-error'][0]??''));
+            $this->assertSame('no such user',$response->body());
+            $this->assertStringNotContainsString('发生错误',$response->body());
+
+            $json=$worker->handle(RequestFactory::create('GET','/not-found',array('Accept'=>'application/json')));
+            $json_headers=array_change_key_case($json->headers(),CASE_LOWER);
+            $this->assertSame(404,$json->status());
+            $this->assertStringContainsString('application/json',(string)($json_headers['content-type'][0]??''));
+            $this->assertSame(
+                array('error'=>array('status'=>404,'message'=>'no such user')),
+                json_decode($json->body(),true)
+            );
+
+            $method=$worker->handle(RequestFactory::create('GET','/wrong-method'));
+            $method_headers=array_change_key_case($method->headers(),CASE_LOWER);
+            $this->assertSame(405,$method->status());
+            $this->assertSame('GET, PUT',(string)($method_headers['allow'][0]??''));
+
+            $log=(string)file_get_contents($log_dir.'/worker_test.log');
+            $this->assertStringContainsString('no such user',$log);
+            $this->assertStringContainsString('HTTP 404',$log);
         } finally {
             $worker->shutdown();
             if($old_app!==null)

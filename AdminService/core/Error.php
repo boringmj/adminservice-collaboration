@@ -3,11 +3,13 @@
 namespace AdminService;
 use base\ConfigInterface;
 
+use AdminService\exception\HttpException;
 use base\Error as BaseError;
 use base\Container as ContainerContract;
 use base\ExecutionFlow;
 use base\HttpStatusExceptionInterface;
 use base\LogInterface;
+use base\Request;
 use base\Response;
 use base\View;
 
@@ -21,6 +23,7 @@ use function error_log;
 use function error_reporting;
 use function explode;
 use function get_class;
+use function header;
 use function headers_sent;
 use function htmlspecialchars;
 use function http_response_code;
@@ -36,6 +39,7 @@ use function is_null;
 use function is_object;
 use function is_resource;
 use function is_string;
+use function json_encode;
 use function ob_end_clean;
 use function ob_get_level;
 use function preg_match;
@@ -369,7 +373,9 @@ final class Error extends BaseError {
      */
     private static function logDiscardedErrors(array $errors,?ContainerContract $container): void {
         foreach($errors as $error) {
-            $type=self::$errorTypes[$error['type']??0]??'Unknown';
+            $status=(int)($error['status']??500);
+            $expected=!empty($error['is_exception'])&&$status>=400&&$status<500;
+            $type=$expected?'HTTP '.$status:(self::$errorTypes[$error['type']??0]??'Unknown');
             $message='[Request] {type}: {message} in {file} on line {line}';
             $context=array(
                 'type'=>$type,
@@ -379,7 +385,11 @@ final class Error extends BaseError {
             );
             if(self::$initialized&&$container!==null) {
                 try {
-                    $container->get(LogInterface::class)->error($message,$context);
+                    $logger=$container->get(LogInterface::class);
+                    if($expected)
+                        $logger->warning($message,$context);
+                    else
+                        $logger->error($message,$context);
                     continue;
                 } catch(\Throwable) {
                     // 写入失败回落 PHP 错误日志
@@ -553,18 +563,53 @@ final class Error extends BaseError {
      * @access public
      * @param \Throwable|null $exception 当前请求的异常
      * @param ContainerContract|null $container 当前请求容器(null = 按现有回落)
-     * @return string HTML 错误页
+     * @return string 错误响应正文(4xx 为简短正文, 其余为 HTML 错误页)
      */
     public static function renderRequestPage(
         ?\Throwable $exception=null,
         ?ContainerContract $container=null
     ): string {
+        return self::renderRequestResponse($exception,$container)['body'];
+    }
+
+    /**
+     * 生成当前请求的错误响应(含内容类型)
+     *
+     * - 4xx 预期异常返回简短正文; 其余返回 HTML 错误页
+     * - 不发送响应头, 不退出进程; 同时写日志并刷盘
+     *
+     * @access public
+     * @param \Throwable|null $exception 当前请求的异常
+     * @param ContainerContract|null $container 当前请求容器(null = 按现有回落)
+     * @return array{status:int,content_type:string,body:string,headers:array<string,string|array<string>>}
+     */
+    public static function renderRequestResponse(
+        ?\Throwable $exception=null,
+        ?ContainerContract $container=null
+    ): array {
+        $container??=self::responseContainer();
         $state=&self::state();
         if($exception!==null)
-            $state['errors'][]=self::exceptionRecord($exception);
+            $state['errors'][]=self::exceptionRecord($exception,$container);
         if($state['errors']===array())
-            return '';
+            return array(
+                'status'=>500,
+                'content_type'=>'text/html',
+                'body'=>'',
+                'headers'=>array()
+            );
         $state['handled']=true;
+        $error=self::singleExpectedHttpError($state['errors']);
+        if($error!==null) {
+            $response=self::buildHttpErrorResponse($error,$container);
+            $logFailure=self::writeErrorLogs($container);
+            // 写错误日志本身失败时仍要落盘已有缓冲
+            $flushFailure=self::flushLogs($container);
+            $logFailure??=$flushFailure;
+            if($logFailure!==null)
+                self::writeOutletFailureLog('log',$logFailure);
+            return $response;
+        }
         $errorPage=self::renderErrors($container);
         $logFailure=self::writeErrorLogs($container);
         // 写错误日志本身失败时仍要落盘已有缓冲
@@ -574,7 +619,12 @@ final class Error extends BaseError {
             self::writeOutletFailureLog('log',$logFailure);
             $errorPage.='<br>日志记录失败，请检查日志配置。';
         }
-        return $errorPage;
+        return array(
+            'status'=>self::errorStatus($state['errors']),
+            'content_type'=>'text/html',
+            'body'=>$errorPage,
+            'headers'=>self::singleExceptionHeaders($state['errors'])
+        );
     }
 
     /**
@@ -582,9 +632,10 @@ final class Error extends BaseError {
      *
      * @access private
      * @param \Throwable $exception 异常
-     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int}
+     * @param ContainerContract|null $container 当前容器(null = 按现有回落)
+     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>}
      */
-    private static function exceptionRecord(\Throwable $exception): array {
+    private static function exceptionRecord(\Throwable $exception,?ContainerContract $container=null): array {
         return array(
             'type'=>E_ERROR,
             'message'=>self::cleanErrorMessage($exception->getMessage()),
@@ -593,7 +644,8 @@ final class Error extends BaseError {
             'is_fatal'=>true,
             'stack_trace'=>$exception->getTrace(),
             'is_exception'=>true,
-            'status'=>self::statusFor($exception)
+            'status'=>self::statusFor($exception,$container),
+            'headers'=>$exception instanceof HttpException?$exception->headers():array()
         );
     }
 
@@ -601,17 +653,43 @@ final class Error extends BaseError {
      * 异常对应的 HTTP 状态码
      *
      * - 实现 `HttpStatusExceptionInterface` 时使用异常自身的状态码
-     * - 其余异常与 PHP 错误按 500 处理
+     * - 其余异常按 `app.exception_status` 的类 / 接口映射取状态码
+     * - 没有映射的异常与 PHP 错误按 500 处理
      *
      * @access public
      * @param \Throwable|null $exception 异常
+     * @param ContainerContract|null $container 当前容器(null = 按现有回落)
      * @return int
      */
-    public static function statusFor(?\Throwable $exception): int {
-        if(!$exception instanceof HttpStatusExceptionInterface)
-            return 500;
-        $status=$exception->statusCode();
-        return $status>=400&&$status<600?$status:500;
+    public static function statusFor(?\Throwable $exception,?ContainerContract $container=null): int {
+        if($exception instanceof HttpStatusExceptionInterface) {
+            $status=$exception->statusCode();
+            return $status>=400&&$status<600?$status:500;
+        }
+        $map=self::config($container)?->get('app.exception_status',array());
+        if(is_array($map))
+            foreach($map as $class=>$status)
+                if(is_string($class)&&is_int($status)&&$status>=400&&$status<600
+                    &&$exception instanceof $class)
+                    return $status;
+        return 500;
+    }
+
+    /**
+     * 构造预期 4xx 异常的简短响应
+     *
+     * - 供常驻入口直接生成响应; 非 4xx 返回 null
+     *
+     * @access public
+     * @param \Throwable $exception 异常
+     * @param ContainerContract|null $container 当前容器
+     * @return array{status:int,content_type:string,body:string,headers:array<string,string|array<string>>}|null
+     */
+    public static function httpResponseFor(\Throwable $exception,?ContainerContract $container=null): ?array {
+        $error=self::exceptionRecord($exception,$container);
+        if(empty($error['is_exception'])||!is_int($error['status'])||$error['status']<400||$error['status']>=500)
+            return null;
+        return self::buildHttpErrorResponse($error,$container);
     }
 
     /**
@@ -736,11 +814,26 @@ final class Error extends BaseError {
         $status=self::errorStatus($state['errors']);
         // 准备错误信息(优先当前请求的响应实例)
         $container=self::responseContainer();
+        $error=self::singleExpectedHttpError($state['errors']);
+        if($error!==null) {
+            self::renderAndExitHttp($error,$container);
+            return;
+        }
         $response=null;
+        $headerFailure=null;
         if(self::$initialized&&$container!==null) {
             try {
                 $response=$container->get(Response::class);
                 $response->status($status);
+                $exception_headers=self::singleExceptionHeaders($state['errors']);
+                if($exception_headers!==array()) {
+                    try {
+                        $response->headers($exception_headers);
+                    } catch(\Throwable $e) {
+                        // 异常头非法时仍要输出错误页
+                        $headerFailure=$e;
+                    }
+                }
                 $response->html();
                 $response->header('Is-Error','true');
             } catch(\Throwable) {
@@ -753,7 +846,6 @@ final class Error extends BaseError {
         $logFailure=self::writeErrorLogs();
         $flushFailure=self::flushLogs(self::responseContainer());
         $logFailure??=$flushFailure;
-        $headerFailure=null;
         // 发送正文前兜底: 响应对象取不到或 sendHeaders() 提前失败时也不能让客户端看到 200
         if(!headers_sent())
             http_response_code($status);
@@ -762,7 +854,7 @@ final class Error extends BaseError {
                 $response->sendHeaders();
             } catch(\Throwable $e) {
                 // 响应头发送失败不能吞掉错误页正文
-                $headerFailure=$e;
+                $headerFailure??=$e;
             }
         }
         echo $errorPage;
@@ -775,6 +867,211 @@ final class Error extends BaseError {
             self::writeOutletFailureLog('header',$headerFailure);
             echo '<br>响应头发送失败，请检查是否已有输出。';
         }
+    }
+
+    /**
+     * 取唯一的 4xx 预期异常记录
+     *
+     * - 同时存在警告或 5xx 时返回 null, 由错误页展示全部错误
+     *
+     * @access private
+     * @param array<int,array<string,mixed>> $errors 错误记录
+     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>}|null
+     */
+    private static function singleExpectedHttpError(array $errors): ?array {
+        if(count($errors)!==1)
+            return null;
+        $error=$errors[0];
+        $status=$error['status']??null;
+        if(empty($error['is_exception'])||!is_int($status)||$status<400||$status>=500)
+            return null;
+        return $error;
+    }
+
+    /**
+     * 取唯一异常记录的响应头
+     *
+     * - 多条错误时无法确定归属, 返回空
+     *
+     * @access private
+     * @param array<int,array<string,mixed>> $errors 错误记录
+     * @return array<string,string|array<string>>
+     */
+    private static function singleExceptionHeaders(array $errors): array {
+        if(count($errors)!==1)
+            return array();
+        $error=$errors[0];
+        if(empty($error['is_exception']))
+            return array();
+        $headers=$error['headers']??array();
+        return is_array($headers)?$headers:array();
+    }
+
+    /**
+     * 输出 4xx 简短响应并结束
+     *
+     * - 日志先于正文写出; 正文保持简短, 不附加日志失败的提示
+     *
+     * @access private
+     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>} $error 错误记录
+     * @param ContainerContract|null $container 当前请求容器
+     * @return void
+     */
+    private static function renderAndExitHttp(array $error,?ContainerContract $container): void {
+        $response_info=self::buildHttpErrorResponse($error,$container);
+        $logFailure=self::writeErrorLogs($container);
+        $flushFailure=self::flushLogs($container);
+        $logFailure??=$flushFailure;
+        $headerFailure=null;
+        $response=null;
+        if(self::$initialized&&$container!==null) {
+            try {
+                $response=$container->get(Response::class);
+            } catch(\Throwable) {
+                // 取不到响应对象时仍用原始 Header 与状态码输出
+                $response=null;
+            }
+        }
+        if(!headers_sent())
+            http_response_code($response_info['status']);
+        if($response!==null) {
+            try {
+                $response->status($response_info['status']);
+                $response->contentType($response_info['content_type']);
+                if($response_info['headers']!==array()) {
+                    try {
+                        $response->headers($response_info['headers']);
+                    } catch(\Throwable $e) {
+                        // 异常头非法时保留状态码、内容类型与正文
+                        $headerFailure=$e;
+                    }
+                }
+                // 框架头最后写入, 避免异常提供的同名头覆盖
+                $response->header('Content-Type',$response_info['content_type'].'; charset=utf-8');
+                $response->header('Is-Error','true');
+                $response->clearStream();
+                $response->sendHeaders();
+            } catch(\Throwable $e) {
+                // 响应头发送失败不能吞掉正文
+                $headerFailure??=$e;
+            }
+        } elseif(!headers_sent()) {
+            // 异常头在前, 框架头最后写入
+            foreach($response_info['headers'] as $name=>$value)
+                header($name.': '.implode(', ',(array)$value));
+            header('Content-Type: '.$response_info['content_type'].'; charset=utf-8');
+            header('Is-Error: true');
+        }
+        echo $response_info['body'];
+        if($logFailure!==null)
+            self::writeOutletFailureLog('log',$logFailure);
+        if($headerFailure!==null)
+            self::writeOutletFailureLog('header',$headerFailure);
+    }
+
+    /**
+     * 构造 4xx 简短响应的正文与内容类型
+     *
+     * - JSON 请求返回 `{"error":{"status":...,"message":...}}`
+     * - 其余请求返回纯文本; JSON 编码失败时回落纯文本
+     *
+     * @access private
+     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>} $error 错误记录
+     * @param ContainerContract|null $container 当前请求容器
+     * @return array{status:int,content_type:string,body:string,headers:array<string,string|array<string>>}
+     */
+    private static function buildHttpErrorResponse(array $error,?ContainerContract $container=null): array {
+        $status=(int)($error['status']??500);
+        $message=trim((string)($error['message']??''));
+        if($message==='')
+            $message=self::statusText($status);
+        $headers=$error['headers']??array();
+        if(!is_array($headers))
+            $headers=array();
+        if(self::expectsJson($container)) {
+            $body=json_encode(
+                array('error'=>array('status'=>$status,'message'=>$message)),
+                JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES
+            );
+            if(is_string($body))
+                return array(
+                    'status'=>$status,
+                    'content_type'=>'application/json',
+                    'body'=>$body,
+                    'headers'=>$headers
+                );
+        }
+        return array(
+            'status'=>$status,
+            'content_type'=>'text/plain',
+            'body'=>$message,
+            'headers'=>$headers
+        );
+    }
+
+    /**
+     * 请求是否期望 JSON 响应
+     *
+     * @access private
+     * @param ContainerContract|null $container 当前请求容器
+     * @return bool
+     */
+    private static function expectsJson(?ContainerContract $container): bool {
+        if($container===null)
+            return false;
+        try {
+            $request=$container->get(Request::class);
+            return $request instanceof Request&&$request->expectsJson();
+        } catch(\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * HTTP 状态短语
+     *
+     * @access private
+     * @param int $status 状态码
+     * @return string
+     */
+    private static function statusText(int $status): string {
+        return match($status) {
+            400 => 'Bad Request',
+            401 => 'Unauthorized',
+            402 => 'Payment Required',
+            403 => 'Forbidden',
+            404 => 'Not Found',
+            405 => 'Method Not Allowed',
+            406 => 'Not Acceptable',
+            407 => 'Proxy Authentication Required',
+            408 => 'Request Timeout',
+            409 => 'Conflict',
+            410 => 'Gone',
+            411 => 'Length Required',
+            412 => 'Precondition Failed',
+            413 => 'Content Too Large',
+            414 => 'URI Too Long',
+            415 => 'Unsupported Media Type',
+            416 => 'Range Not Satisfiable',
+            417 => 'Expectation Failed',
+            418 => "I'm a teapot",
+            421 => 'Misdirected Request',
+            422 => 'Unprocessable Content',
+            423 => 'Locked',
+            424 => 'Failed Dependency',
+            426 => 'Upgrade Required',
+            428 => 'Precondition Required',
+            429 => 'Too Many Requests',
+            431 => 'Request Header Fields Too Large',
+            451 => 'Unavailable For Legal Reasons',
+            500 => 'Internal Server Error',
+            501 => 'Not Implemented',
+            502 => 'Bad Gateway',
+            503 => 'Service Unavailable',
+            504 => 'Gateway Timeout',
+            505 => 'HTTP Version Not Supported',
+            default => 'HTTP Error'
+        };
     }
 
     /**
@@ -793,9 +1090,12 @@ final class Error extends BaseError {
         try {
             $state=self::state();
             foreach(array_slice($state['errors'],$from) as $error) {
-                $errorType=self::$errorTypes[$error['type']]??'Unknown';
+                $status=(int)($error['status']??500);
+                // 4xx 预期异常按警告记录且不展开堆栈, 避免客户端输入被当成框架故障
+                $expected=!empty($error['is_exception'])&&$status>=400&&$status<500;
+                $errorType=$expected?'HTTP '.$status:(self::$errorTypes[$error['type']]??'Unknown');
                 $logMessage="[{$errorType}] {message} in {file} on line {line}";
-                if(!empty($error['stack_trace'])) {
+                if(!$expected&&!empty($error['stack_trace'])) {
                     $stackTrace=is_array($error['stack_trace'])
                         ? self::formatStackTraceForLog($error['stack_trace'])
                         : $error['stack_trace'];
@@ -809,8 +1109,13 @@ final class Error extends BaseError {
                 $container=$provided??self::responseContainer();
                 if(!self::$initialized||$container===null)
                     self::writeFallbackLog($logMessage,$context);
-                else
-                    $container->get(LogInterface::class)->error($logMessage,$context);
+                else {
+                    $logger=$container->get(LogInterface::class);
+                    if($expected)
+                        $logger->warning($logMessage,$context);
+                    else
+                        $logger->error($logMessage,$context);
+                }
                 $written++;
             }
         } catch(\Throwable $e) {

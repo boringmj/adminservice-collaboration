@@ -20,7 +20,9 @@ use function class_exists;
 use function interface_exists;
 use function error_log;
 use function in_array;
+use function is_array;
 use function is_int;
+use function is_string;
 use function spl_object_id;
 
 /**
@@ -146,8 +148,10 @@ final class Application {
         $extra_classes=$classes;
         [$binds,$aliases]=self::bindings($classes,$this->config);
         // 编译快照已在装载期完成类存在性校验; 额外传入的类仍需现场校验
-        if(!($extra_classes===array()&&$this->config->isValidated()))
+        if(!($extra_classes===array()&&$this->config->isValidated())) {
             self::validateBindings($binds,$aliases);
+            self::validateExceptionStatus($this->config);
+        }
         // 设置是否允许标量参数静默转换(可在 config/app.php 中配置 app.param_cast)
         $this->container->setParamCast($this->config->get('app.param_cast',true));
         // 写入绑定表: 自身映射无意义(解析时原样返回), 直接跳过, 其余走 bind(含循环检测)
@@ -186,6 +190,31 @@ final class Application {
     public static function validateConfig(Repository $config): void {
         [$binds,$aliases]=self::bindings(array(),$config);
         self::validateBindings($binds,$aliases);
+        self::validateExceptionStatus($config);
+    }
+
+    /**
+     * 校验异常状态映射
+     *
+     * - 键必须是可加载的类或接口, 值必须是 400-599 的整数
+     *
+     * @access private
+     * @param Repository $config 配置仓储
+     * @return void
+     * @throws Exception 映射配置非法
+     */
+    private static function validateExceptionStatus(Repository $config): void {
+        $map=$config->get('app.exception_status',array());
+        if(!is_array($map))
+            throw new Exception('app.exception_status must be an array of class => status.');
+        foreach($map as $class=>$status) {
+            if(!is_string($class)||$class==='')
+                throw new Exception('app.exception_status keys must be class names.');
+            if(!class_exists($class)&&!interface_exists($class))
+                throw new Exception('Class "'.$class.'" not found.');
+            if(!is_int($status)||$status<400||$status>=600)
+                throw new Exception('app.exception_status for "'.$class.'" must be between 400 and 599.');
+        }
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace AdminService;
 
 use base\Exception as BaseException;
+use base\HttpStatusExceptionInterface;
 use base\LogInterface;
 use ReflectionException;
 
@@ -17,6 +18,7 @@ class Exception extends BaseException {
      *
      * - 仅调试模式(app.debug=true)在构造时写入日志, 便于排查
      * - 生产环境依赖全局异常出口(Error::renderAndExit)记录未捕获异常, 避免已捕获/流程控制异常刷日志
+     * - HTTP 状态异常属于预期控制流, 由错误出口按级别记录, 构造期不写日志
      *
      * @access public
      * @param string $message
@@ -26,9 +28,9 @@ class Exception extends BaseException {
      * @throws Exception
      * @throws ReflectionException
      */
-    final public function __construct(string $message,int $error_code=0,array $data=array(),?\Throwable $previous=null) {
+    public function __construct(string $message,int $error_code=0,array $data=array(),?\Throwable $previous=null) {
         parent::__construct($message,$error_code,$data,$previous);
-        if(!Error::isDebug())
+        if(!Error::isDebug()||$this instanceof HttpStatusExceptionInterface)
             return;
         // 容器未就绪(引导期异常 / 容器不可用)时不写日志: 与生产环境一致, 避免引导期刷日志
         $container=Error::container();

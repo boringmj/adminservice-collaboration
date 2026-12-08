@@ -472,6 +472,35 @@ class ErrorTest extends TestCase {
     }
 
     /**
+     * 测试 4xx 预期异常输出简短正文
+     *
+     * @return void
+     */
+    public function testExpectedHttpExceptionRendersConciseBody(): void {
+        list($status,$stdout,$stderr)=$this->runFixture(
+            __DIR__.'/fixtures/error_http_exception_body.php'
+        );
+        $this->assertSame(0,$status,$stderr);
+        $this->assertStringContainsString('missing record',$stdout);
+        $this->assertStringNotContainsString('发生错误',$stdout);
+        $this->assertStringContainsString('|STATUS|404',$stdout);
+    }
+
+    /**
+     * 测试 5xx 带状态码异常仍渲染错误页
+     *
+     * @return void
+     */
+    public function testServerHttpExceptionStillRendersErrorPage(): void {
+        list($status,$stdout,$stderr)=$this->runFixture(
+            __DIR__.'/fixtures/error_http_exception_page.php'
+        );
+        $this->assertSame(0,$status,$stderr);
+        $this->assertStringContainsString('发生错误',$stdout);
+        $this->assertStringContainsString('|STATUS|500',$stdout);
+    }
+
+    /**
      * 运行夹具脚本
      *
      * @param string $script 脚本路径

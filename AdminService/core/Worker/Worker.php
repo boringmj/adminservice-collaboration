@@ -121,11 +121,13 @@ final class Worker {
             // 渲染阶段同样处于请求上下文内: 响应处理器经门面读取请求级配置与容器
             $response=$this->emitResponse($context,$core_response,$core_request);
         } catch(Throwable $e) {
-            error_log('Worker request failed: '.get_class($e).': '.$e->getMessage());
+            // 4xx 是预期结果, 由错误出口按 warning 记录, 不再写系统错误日志
+            if(Error::statusFor($e,$context?->container())>=500)
+                error_log('Worker request failed: '.get_class($e).': '.$e->getMessage());
             try {
                 $response=$context===null
-                    ?$this->errorResponse($e,$app)
-                    :ContextStorage::run($context,fn(): WorkerResponse => $this->errorResponse($e,$app,$context));
+                    ?$this->errorResponse($e)
+                    :ContextStorage::run($context,fn(): WorkerResponse => $this->errorResponse($e,$context));
             } catch(Throwable $response_failure) {
                 // 错误响应自身失败时仍要进入写出与收尾流程
                 error_log('Worker error response failed: '.get_class($response_failure).': '.$response_failure->getMessage());
@@ -230,27 +232,29 @@ final class Worker {
      *
      * @access private
      * @param Throwable $e 异常
-     * @param Application $app 应用
      * @param RequestContext|null $context 当前请求上下文
      * @return WorkerResponse
      */
     private function errorResponse(
         Throwable $e,
-        Application $app,
         ?RequestContext $context=null
     ): WorkerResponse {
-        $status=Error::statusFor($e);
-        // 请求上下文仍在时按框架错误页渲染并写日志; 上下文缺失(启动失败等)走纯文本兜底
+        $status=Error::statusFor($e,$context?->container());
+        // 请求上下文仍在时按错误出口渲染并写日志; 上下文缺失(启动失败等)同样走错误出口
         if($context!==null) {
             try {
-                $page=Error::renderRequestPage($e,$context->container());
+                $result=Error::renderRequestResponse($e,$context->container());
                 $response=$context->response();
-                if($page!==''&&$response instanceof Response) {
-                    $response->status($status);
-                    $response->contentType('text/html');
-                    // 已渲染内容会跳过类型表, 内容类型需显式下发
-                    $response->header('Content-Type','text/html; charset=utf-8');
-                    $response->rendered($page);
+                if($result['body']!==''&&$response instanceof Response) {
+                    $response->status($result['status']);
+                    $response->contentType($result['content_type']);
+                    if($result['headers']!==array())
+                        $response->headers($result['headers']);
+                    // 已渲染内容会跳过类型表, 内容类型需显式下发; 框架头最后写入
+                    $response->header('Content-Type',$result['content_type'].'; charset=utf-8');
+                    // 错误发生前设置的流式生成器不能继续输出
+                    $response->clearStream();
+                    $response->rendered($result['body']);
                     $response->header('Is-Error','true');
                     return (new ResponseEmitter())->emit($response,$context->request());
                 }
@@ -258,16 +262,19 @@ final class Worker {
                 error_log('Worker error page failed: '.get_class($render_failure).': '.$render_failure->getMessage());
             }
         }
-        $debug=(bool)$app->config()->get('app.debug',false);
-        $body=$debug
-            ?get_class($e).': '.$e->getMessage()
-            :($status>=400&&$status<500?'Bad Request':'Internal Server Error');
-        return new WorkerResponse(
-            $status,
-            array('Content-Type'=>array('text/plain; charset=utf-8')),
-            array(),
-            $body
-        );
+        // 没有请求上下文时仍走错误出口: 4xx 返回简短正文, 5xx 渲染错误页
+        $result=Error::renderRequestResponse($e,null);
+        $headers=array();
+        foreach($result['headers'] as $name=>$value) {
+            $values=array();
+            foreach((array)$value as $item)
+                $values[]=(string)$item;
+            $headers[$name]=$values;
+        }
+        // 框架头最后写入, 避免异常提供的同名头覆盖
+        $headers['Content-Type']=array($result['content_type'].'; charset=utf-8');
+        $headers['Is-Error']=array('true');
+        return new WorkerResponse($result['status'],$headers,array(),$result['body']);
     }
 
     /**

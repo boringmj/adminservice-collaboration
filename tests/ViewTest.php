@@ -300,6 +300,61 @@ class ViewTest extends TestCase {
     }
 
     /**
+     * 允许根内的目录仍按非普通文件拒绝
+     *
+     * @return void
+     */
+    public function testInitRejectsDirectoryUnderAllowedRoot(): void {
+        $dir=sys_get_temp_dir().'/as_view_dir_'.uniqid('',true);
+        mkdir($dir.'/template.html',0755,true);
+        $configs=Config::all();
+        $configs['view']['allowed_paths']=array($dir);
+        set_config($configs);
+        try {
+            $view=new View();
+            $this->expectException(Exception::class);
+            $this->expectExceptionCode(100301);
+            $view->init($dir.'/template.html');
+        } finally {
+            load_framework_config();
+            @rmdir($dir.'/template.html');
+            @rmdir($dir);
+        }
+    }
+
+    /**
+     * 传入已校验的真实路径时可以正常读取
+     *
+     * @return void
+     */
+    public function testFileSourceAcceptsResolvedRealPath(): void {
+        $file=tempnam(sys_get_temp_dir(),'view_real_');
+        file_put_contents($file,'Hi {{name}}');
+        try {
+            $real=realpath($file);
+            $this->assertIsString($real);
+            $source=new FileSource($file,$real);
+            $this->assertSame($real,$source->path());
+            $this->assertSame('Hi {{name}}',$source->content());
+        } finally {
+            if(is_file($file))
+                unlink($file);
+        }
+    }
+
+    /**
+     * 传入真实路径时仍检查可读性
+     *
+     * @return void
+     */
+    public function testFileSourceWithResolvedPathStillRequiresReadable(): void {
+        $missing=sys_get_temp_dir().'/view_missing_'.uniqid('',true).'.html';
+        $this->expectException(Exception::class);
+        $this->expectExceptionCode(100302);
+        new FileSource($missing,$missing);
+    }
+
+    /**
      * 已存在但位于允许根之外的文件仍按路径越界拒绝
      *
      * @return void

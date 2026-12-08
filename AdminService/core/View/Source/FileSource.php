@@ -45,10 +45,18 @@ final class FileSource implements TemplateSourceInterface {
      *
      * @access public
      * @param string $path 模板路径
+     * @param string|null $real_path 调用方已校验的真实路径(null 或空串 = 自行检查存在性)
      * @throws Exception 文件不存在或不可读
      */
-    public function __construct(string $path) {
+    public function __construct(string $path,?string $real_path=null) {
         $this->path=$path;
+        if($real_path!==null&&$real_path!=='') {
+            // 调用方已确认存在且为普通文件: 只确认可读, 不重复解析
+            $this->real_path=$real_path;
+            if(!is_readable($path))
+                throw new Exception('Template file read failed.',100302,array('template_path'=>$path));
+            return;
+        }
         if(!is_file($path))
             throw new Exception('Template file not found.',100301,array('template_path'=>$path));
         $this->real_path=realpath($path)?:null;

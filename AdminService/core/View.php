@@ -9,6 +9,7 @@ use AdminService\View\Source\StringSource;
 use base\View as BaseView;
 use base\View\TemplateSourceInterface;
 
+use function is_file;
 use function realpath;
 use function rtrim;
 use function str_contains;
@@ -48,8 +49,8 @@ final class View extends BaseView {
      * @throws Exception 文件不存在、不可读或路径越界
      */
     public function init(string $template_path,array $data=array()): void {
-        $this->assertAllowedPath($template_path);
-        $this->source=new FileSource($template_path);
+        $real_path=$this->resolveAllowedPath($template_path);
+        $this->source=new FileSource($template_path,$real_path);
         $this->data=$data;
     }
 
@@ -123,20 +124,21 @@ final class View extends BaseView {
     }
 
     /**
-     * 校验模板路径
+     * 校验模板路径并解析真实路径
      *
      * - 只允许 `app.path`、错误模板目录与 `view.allowed_paths` 下的普通文件
-     * - 配置不可用时跳过; 允许根不可用、包装器路径与越界路径报 `100304`, 本地文件不存在报 `100301`
+     * - 配置不可用时跳过校验并返回 null, 由 `FileSource` 自行检查
+     * - 允许根不可用、包装器路径与越界路径报 `100304`, 本地文件不存在或不是普通文件报 `100301`
      *
      * @access private
      * @param string $path 模板路径
-     * @return void
+     * @return string|null 真实路径
      * @throws Exception 文件不存在、路径越界或不是普通文件
      */
-    private function assertAllowedPath(string $path): void {
+    private function resolveAllowedPath(string $path): ?string {
         $config=Config::repository();
         if($config===null)
-            return;
+            return null;
         $roots=AllowedRoots::fromConfig($config);
         if($roots===array())
             throw new Exception('Template allowed roots are unavailable.',100304,array(
@@ -155,8 +157,13 @@ final class View extends BaseView {
         }
         foreach($roots as $root) {
             $prefix=rtrim($root,'/\\').DIRECTORY_SEPARATOR;
-            if($real===$root||str_starts_with($real,$prefix))
-                return;
+            if($real===$root||str_starts_with($real,$prefix)) {
+                if(!is_file($real))
+                    throw new Exception('Template file not found.',100301,array(
+                        'template_path'=>$path
+                    ));
+                return $real;
+            }
         }
         throw new Exception('Template path is outside allowed roots.',100304,array(
             'template_path'=>$path

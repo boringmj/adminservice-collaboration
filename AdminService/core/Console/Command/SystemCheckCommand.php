@@ -435,7 +435,8 @@ final class SystemCheckCommand extends AbstractCommand {
                 'stale' => self::STATUS_WARN,
                 default => self::STATUS_FAIL
             };
-            $suggestion=$level===self::STATUS_OK?'':'先运行 php console cache build env, 再运行 php console cache build config';
+            // 零探测模式下配置缓存的旧指纹会被信任, 不带 `-f` 时重建仍会读到旧快照
+            $suggestion=$level===self::STATUS_OK?'':'先运行 php console cache build env, 再运行 php console cache build config -f';
             $reason=$status['reason'];
             $checks[]=$this->check('配置缓存',$level,$reason!==null&&$reason!==''?$reason:$this->stateLabel($state),$suggestion);
         } catch(Throwable $e) {
@@ -543,7 +544,7 @@ final class SystemCheckCommand extends AbstractCommand {
      * @access private
      * @param string $name 检查名
      * @param array<string,mixed> $status inspect 结果
-     * @param string $suggestion 修复命令
+     * @param string $suggestion 修复命令(非正常状态追加 `-f`)
      * @return array{name:string,status:string,detail:string,suggestion:string}
      */
     private function cacheCheck(string $name,array $status,string $suggestion): array {
@@ -557,11 +558,13 @@ final class SystemCheckCommand extends AbstractCommand {
             default => self::STATUS_FAIL
         };
         $reason=$status['reason']??null;
+        // 旧缓存存在但已过期/损坏时, 零探测模式会继续沿用旧文件, 建议必须带强制重建
+        $action=$level===self::STATUS_OK?'':$suggestion.($state==='disabled'?'':' -f');
         return $this->check(
             $name,
             $level,
             is_string($reason)&&$reason!==''?$reason:$this->stateLabel($state),
-            $level===self::STATUS_OK?'':$suggestion
+            $action
         );
     }
 

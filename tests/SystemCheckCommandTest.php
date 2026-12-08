@@ -142,6 +142,7 @@ class SystemCheckCommandTest extends TestCase {
         $this->assertSame('ok',$this->checkNamed($data['checks'],'环境快照')['status']);
         $config=$this->checkNamed($data['checks'],'配置缓存');
         $this->assertSame('缓存文件不存在',$config['detail'],'外来快照重建后配置缓存应进入未构建分支');
+        $this->assertStringContainsString('cache build config -f',$config['suggestion']);
     }
 
     /**
@@ -347,6 +348,8 @@ class SystemCheckCommandTest extends TestCase {
         $check=$this->checkNamed($data['checks'],'视图缓存');
         $this->assertSame('warn',$check['status']);
         $this->assertStringContainsString('不可访问或已删除',$check['detail']);
+        // 零探测模式下旧产物会被继续信任, 修复建议必须显式强制重建
+        $this->assertSame('php console cache build view -f',$check['suggestion']);
     }
 
     /**

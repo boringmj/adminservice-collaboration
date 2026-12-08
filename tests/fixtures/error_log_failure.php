@@ -11,8 +11,9 @@ require dirname(__DIR__,2).'/vendor/autoload.php';
 
 use AdminService\Container;
 use AdminService\Error;
-use AdminService\Log;
+use Tests\Fixtures\LogStub;
 
+use base\LogInterface;
 use base\Response as BaseResponse;
 use base\View as BaseView;
 
@@ -59,12 +60,9 @@ class LogFailureView {
 /**
  * 固定失败的日志服务
  */
-class LogFailureLog extends Log {
+class LogFailureLog extends LogStub {
 
-    public function __construct() {
-    }
-
-    public function write(string $content,array $vars=array()): void {
+    public function error(string $message,array $vars=array()): void {
         throw new RuntimeException('log failed');
     }
 
@@ -73,7 +71,7 @@ class LogFailureLog extends Log {
 $container=new Container();
 $container->instance(BaseResponse::class,new LogFailureResponse());
 $container->instance(BaseView::class,new LogFailureView());
-$container->instance(Log::class,new LogFailureLog());
+$container->instance(LogInterface::class,new LogFailureLog());
 
 Error::setContainer($container);
 Error::setInitialized(true);

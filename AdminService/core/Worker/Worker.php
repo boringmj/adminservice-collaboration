@@ -9,6 +9,7 @@ use AdminService\ContextStorage;
 use AdminService\Error;
 use AdminService\Exception;
 use AdminService\HttpRequest;
+use AdminService\Log;
 use AdminService\NativeSession;
 use AdminService\RequestContext;
 use AdminService\Response;
@@ -161,8 +162,13 @@ final class Worker {
                     error_log('Worker request teardown failed: '.get_class($e).': '.$e->getMessage());
                 }
             } else {
-                // 请求装配失败(没有上下文): 丢弃残留的错误请求态
+                // 请求装配失败(没有上下文): 丢弃残留的错误请求态, 已缓冲日志仍需落盘
                 Error::resetRequestStates();
+                try {
+                    Log::flush();
+                } catch(Throwable $e) {
+                    error_log('Worker log flush failed: '.$e->getMessage());
+                }
             }
         }
         return $response;
@@ -187,6 +193,12 @@ final class Worker {
     public function shutdown(): void {
         if($this->application===null)
             return;
+        // 退出前落盘剩余缓冲
+        try {
+            Log::flush();
+        } catch(Throwable $e) {
+            error_log('Worker log flush failed on shutdown: '.$e->getMessage());
+        }
         BaseDb::clearInstances();
         Model::resetDbCache();
         Error::setContainer(null);

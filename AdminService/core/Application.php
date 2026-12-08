@@ -8,6 +8,7 @@ use AdminService\Router\RouterFactory;
 use base\AbstractSession;
 use base\Container as ContainerContract;
 use base\Database\Db as BaseDb;
+use base\LogInterface;
 use base\Orm\Model;
 use base\Request;
 use base\Response;
@@ -166,6 +167,8 @@ final class Application {
         // 同时把这份配置设为门面的当前配置(替换容器里按实现类名登记的那份);
         // 必须排在 `App::setInstance()` 之后 —— `setRepository()` 换的是"当前容器"里的登记
         Config::setRepository($this->config);
+        // 日志门面绑定本次应用的配置; 旧缓冲随管理器重建丢弃, 调用方应在请求边界先刷盘
+        Log::configure($this->config);
         $this->initialized=true;
         return $this;
     }
@@ -503,39 +506,59 @@ final class Application {
     public function endRequest(?RequestContext $context=null): void {
         // 只认当前执行流: 进程级最近上下文可能属于其它并发请求
         $context??=ContextStorage::current();
-        if($context!==null) {
-            // 会话关闭失败不阻断其余请求级清理, 只记录日志
-            try {
-                $context->session()->close();
-            } catch(\Throwable $e) {
-                error_log('Session close failed: '.$e->getMessage());
-            }
-            // 路由复位失败同样只记录日志, 后续会话释放与错误状态清理必须执行
-            try {
-                $container=$context->container();
-                if($container->hasInstance(Router::class)) {
-                    $router=$container->get(Router::class);
-                    if($router instanceof Router)
-                        $router->resetCurrent();
+        try {
+            if($context!==null) {
+                // 会话关闭失败不阻断其余请求级清理, 只记录日志
+                try {
+                    $context->session()->close();
+                } catch(\Throwable $e) {
+                    error_log('Session close failed: '.$e->getMessage());
                 }
+                // 路由复位失败同样只记录日志, 后续会话释放与错误状态清理必须执行
+                try {
+                    $container=$context->container();
+                    if($container->hasInstance(Router::class)) {
+                        $router=$container->get(Router::class);
+                        if($router instanceof Router)
+                            $router->resetCurrent();
+                    }
+                } catch(\Throwable $e) {
+                    error_log('Router reset failed: '.get_class($e).': '.$e->getMessage());
+                }
+            }
+            BaseDb::releaseCurrentSessions();
+            // 隔离执行流中共享引用可能已指向其它请求, 只清与本上下文匹配的部分
+            if($this->request_context===$context)
+                $this->request_context=null;
+            if($this->last_request_context===$context)
+                $this->last_request_context=null;
+            if($context!==null&&$this->request_container===$context->container())
+                $this->request_container=null;
+            // 无当前请求时不弹错误状态, 保持 Application 与 Error 两侧一致
+            if($context!==null)
+                Error::endRequest($context);
+            // 补落盘延迟的容器元数据, `defer_metadata` 的调用方义务在请求边界闭环
+            if(!$this->flushRequestMetadata($context!==null?$context->container():null))
+                error_log('Container metadata flush failed at request end.');
+        } finally {
+            // 请求边界统一落盘日志; 前置清理异常也不能跳过
+            try {
+                $container=$context?->container();
+                $flushed=false;
+                if($container!==null) {
+                    try {
+                        $container->get(LogInterface::class)->flush();
+                        $flushed=true;
+                    } catch(\Throwable) {
+                        // 容器未绑定契约时回落到门面默认实现
+                    }
+                }
+                if(!$flushed)
+                    Log::flush();
             } catch(\Throwable $e) {
-                error_log('Router reset failed: '.get_class($e).': '.$e->getMessage());
+                error_log('Log flush failed at request end: '.$e->getMessage());
             }
         }
-        BaseDb::releaseCurrentSessions();
-        // 隔离执行流中共享引用可能已指向其它请求, 只清与本上下文匹配的部分
-        if($this->request_context===$context)
-            $this->request_context=null;
-        if($this->last_request_context===$context)
-            $this->last_request_context=null;
-        if($context!==null&&$this->request_container===$context->container())
-            $this->request_container=null;
-        // 无当前请求时不弹错误状态, 保持 Application 与 Error 两侧一致
-        if($context!==null)
-            Error::endRequest($context);
-        // 补落盘延迟的容器元数据, `defer_metadata` 的调用方义务在请求边界闭环
-        if(!$this->flushRequestMetadata($context!==null?$context->container():null))
-            error_log('Container metadata flush failed at request end.');
     }
 
     /**

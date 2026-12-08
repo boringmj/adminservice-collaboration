@@ -27,6 +27,7 @@ use function array_unshift;
 use function array_values;
 use function count;
 use function dirname;
+use function error_log;
 use function implode;
 use function is_array;
 use function is_string;
@@ -212,14 +213,19 @@ final class Console {
         } catch(Throwable $e) {
             // system check 用于诊断引导失败, 不依赖引导成功
             $code=$this->recoverSystemCheck($tokens,$e);
-            if($code!==null)
+            if($code!==null) {
+                $this->flushLogs();
                 return $code;
+            }
             // 原始配置损坏时仍允许执行 cache clear
             if($this->preboot_config_error!==null) {
                 $code=$this->recoverCacheClear($tokens,$e);
-                if($code!==null)
+                if($code!==null) {
+                    $this->flushLogs();
                     return $code;
+                }
             }
+            $this->flushLogs();
             return $this->renderException($e);
         }
         if($tokens===array()) {
@@ -232,6 +238,23 @@ final class Console {
             return $this->renderException($e,self::EXIT_INVALID);
         } catch(Throwable $e) {
             return $this->renderException($e);
+        } finally {
+            // 命令结束统一落盘日志; 日志故障不改变命令退出码
+            $this->flushLogs();
+        }
+    }
+
+    /**
+     * 落盘日志缓冲
+     *
+     * @access private
+     * @return void
+     */
+    private function flushLogs(): void {
+        try {
+            Log::flush();
+        } catch(Throwable $e) {
+            error_log('Log flush failed: '.$e->getMessage());
         }
     }
 

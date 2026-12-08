@@ -10,8 +10,9 @@ require dirname(__DIR__,2).'/vendor/autoload.php';
 
 use AdminService\Container;
 use AdminService\Error;
-use AdminService\Log;
+use Tests\Fixtures\LogStub;
 
+use base\LogInterface;
 use base\Response as BaseResponse;
 use base\View as BaseView;
 
@@ -54,12 +55,9 @@ class OrderView {
 /**
  * 会输出标记的假日志
  */
-class OrderLog extends Log {
+class OrderLog extends LogStub {
 
-    public function __construct() {
-    }
-
-    public function write(string $content,array $vars=array()): void {
+    public function error(string $message,array $vars=array()): void {
         echo '|LOG|';
     }
 
@@ -68,7 +66,7 @@ class OrderLog extends Log {
 $container=new Container();
 $container->instance(BaseResponse::class,new OrderResponse());
 $container->instance(BaseView::class,new OrderView());
-$container->instance(Log::class,new OrderLog());
+$container->instance(LogInterface::class,new OrderLog());
 
 Error::setContainer($container);
 Error::setInitialized(true);

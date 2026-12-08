@@ -11,7 +11,8 @@ use AdminService\Container;
 use AdminService\Error;
 use AdminService\Exception;
 use AdminService\HttpRequest;
-use AdminService\Log;
+use base\LogInterface;
+use Tests\Fixtures\LogStub;
 use AdminService\RequestContext;
 use AdminService\Response;
 use base\ConfigInterface;
@@ -78,15 +79,15 @@ class ErrorTest extends TestCase {
     public function testExceptionLogFailureDoesNotEcho(): void {
         $container=new Container();
         $container->instance(ConfigInterface::class,new Repository(array('app'=>array('debug'=>true))));
-        $container->instance(Log::class,new class {
+        $container->instance(LogInterface::class,new class extends LogStub {
 
             /**
              * 写入日志时抛错(测试桩)
-             * @param string $content 内容
+             * @param string $message 内容
              * @param array<string,mixed> $vars 变量
              * @return void
              */
-            public function write(string $content,array $vars=array()): void {
+            public function error(string $message,array $vars=array()): void {
                 throw new \RuntimeException('log backend broken');
             }
         });

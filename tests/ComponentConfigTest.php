@@ -11,7 +11,7 @@ use AdminService\Container;
 use AdminService\Database\DatabaseConfig;
 use AdminService\Error;
 use AdminService\HttpRequest;
-use AdminService\Log;
+use AdminService\Log\Manager;
 use base\Attribute\Config as ConfigAttribute;
 use base\ConfigInterface;
 
@@ -178,8 +178,8 @@ class ComponentConfigTest extends TestCase {
         $container=new Container();
         // 失败点是"参数校验"(ArgumentResolver 发现 $configs 必填却拿不到值), 抛的是框架异常 —— 关键是**报错**而不是静默
         $this->expectException(\AdminService\Exception::class);
-        $this->expectExceptionMessageMatches('/configs/');
-        $container->make(Log::class);
+        $this->expectExceptionMessageMatches('/config/');
+        $container->make(Manager::class);
     }
 
     /**

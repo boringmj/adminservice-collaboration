@@ -11,8 +11,9 @@ require dirname(__DIR__,2).'/vendor/autoload.php';
 
 use AdminService\Container;
 use AdminService\Error;
-use AdminService\Log;
+use Tests\Fixtures\LogStub;
 
+use base\LogInterface;
 use base\Response as BaseResponse;
 use base\View as BaseView;
 
@@ -60,20 +61,14 @@ class HeaderFailureView {
 /**
  * 不输出内容的假日志
  */
-class HeaderFailureLog extends Log {
-
-    public function __construct() {
-    }
-
-    public function write(string $content,array $vars=array()): void {
-    }
+class HeaderFailureLog extends LogStub {
 
 }
 
 $container=new Container();
 $container->instance(BaseResponse::class,new HeaderFailureResponse());
 $container->instance(BaseView::class,new HeaderFailureView());
-$container->instance(Log::class,new HeaderFailureLog());
+$container->instance(LogInterface::class,new HeaderFailureLog());
 
 Error::setContainer($container);
 Error::setInitialized(true);

@@ -3,6 +3,7 @@
 namespace AdminService;
 
 use base\Exception as BaseException;
+use base\LogInterface;
 use ReflectionException;
 
 use function error_log;
@@ -35,7 +36,7 @@ class Exception extends BaseException {
             return;
         try{
             //写入日志
-            $container->get(Log::class)->write(
+            $container->get(LogInterface::class)->error(
                 '{class_name}({error_code}): {message} | data: {data} in {file} on line {line}, trace: {trace}',
                 array(
                     'class_name'=>get_called_class(),

@@ -7,7 +7,7 @@ use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
 use base\Attribute\AutowireMethod;
 use base\Attribute\AutowireLifecycle;
-use AdminService\Log;
+use base\LogInterface;
 
 /**
  * 自相矛盾的标注用例(六种矛盾同放一个文件, 便于集中验证)
@@ -27,7 +27,7 @@ class ConfigOnPropertyConflict {
      * @var mixed
      */
     #[Config('data.ext_name')]
-    #[AutowireProperty(Log::class)]
+    #[AutowireProperty(LogInterface::class)]
     public $value='default';
 
 }
@@ -44,7 +44,7 @@ class ConfigOnSetterConflict {
      * @return void
      */
     #[Config('data.ext_name')]
-    #[AutowireSetter(Log::class)]
+    #[AutowireSetter(LogInterface::class)]
     public function setValue($value): void {
     }
 
@@ -61,7 +61,7 @@ class ConfigOnSetterParamConflict {
      * @param mixed $value 值
      * @return void
      */
-    #[AutowireSetter(Log::class)]
+    #[AutowireSetter(LogInterface::class)]
     public function setValue(#[Config('data.ext_name')] $value=null): void {
     }
 
@@ -79,7 +79,7 @@ class ConfigOnMethodConflict {
      * @return void
      */
     #[Config('data.ext_name')]
-    #[AutowireMethod(Log::class)]
+    #[AutowireMethod(LogInterface::class)]
     public function boot($value=null): void {
     }
 
@@ -96,7 +96,7 @@ class ConfigOnMethodParamConflict {
      * @param mixed $value 值
      * @return void
      */
-    #[AutowireMethod(Log::class)]
+    #[AutowireMethod(LogInterface::class)]
     public function boot(#[Config('data.ext_name')] $value=null): void {
     }
 

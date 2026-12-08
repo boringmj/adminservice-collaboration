@@ -7,6 +7,7 @@ use base\Error as BaseError;
 use base\Container as ContainerContract;
 use base\ExecutionFlow;
 use base\HttpStatusExceptionInterface;
+use base\LogInterface;
 use base\Response;
 use base\View;
 
@@ -378,7 +379,7 @@ final class Error extends BaseError {
             );
             if(self::$initialized&&$container!==null) {
                 try {
-                    $container->exec_class_function(Log::class,'write',array($message,$context));
+                    $container->get(LogInterface::class)->error($message,$context);
                     continue;
                 } catch(\Throwable) {
                     // 写入失败回落 PHP 错误日志
@@ -566,7 +567,9 @@ final class Error extends BaseError {
         $state['handled']=true;
         $errorPage=self::renderErrors($container);
         $logFailure=self::writeErrorLogs($container);
-        $state['logged']=count($state['errors']);
+        // 写错误日志本身失败时仍要落盘已有缓冲
+        $flushFailure=self::flushLogs($container);
+        $logFailure??=$flushFailure;
         if($logFailure!==null) {
             self::writeOutletFailureLog('log',$logFailure);
             $errorPage.='<br>日志记录失败，请检查日志配置。';
@@ -624,6 +627,9 @@ final class Error extends BaseError {
         // 已渲染过错误出口: 之后新发生的错误不重复渲染, 只补写日志
         if($state['handled']) {
             self::logNewErrors($state);
+            $flushFailure=self::flushLogs(self::responseContainer());
+            if($flushFailure!==null)
+                self::writeOutletFailureLog('log',$flushFailure);
             return;
         }
         // 如果没有错误则正常退出
@@ -745,7 +751,8 @@ final class Error extends BaseError {
         $errorPage=self::renderErrors();
         // 记录所有错误到日志(先于正文输出: 客户端断开后仍应留下日志)
         $logFailure=self::writeErrorLogs();
-        $state['logged']=count($state['errors']);
+        $flushFailure=self::flushLogs(self::responseContainer());
+        $logFailure??=$flushFailure;
         $headerFailure=null;
         // 发送正文前兜底: 响应对象取不到或 sendHeaders() 提前失败时也不能让客户端看到 200
         if(!headers_sent())
@@ -782,6 +789,7 @@ final class Error extends BaseError {
      * @return \Throwable|null 写入失败时的异常
      */
     private static function writeErrorLogs(?ContainerContract $provided=null,int $from=0): ?\Throwable {
+        $written=0;
         try {
             $state=self::state();
             foreach(array_slice($state['errors'],$from) as $error) {
@@ -802,8 +810,39 @@ final class Error extends BaseError {
                 if(!self::$initialized||$container===null)
                     self::writeFallbackLog($logMessage,$context);
                 else
-                    $container->exec_class_function(Log::class,'write',array($logMessage,$context));
+                    $container->get(LogInterface::class)->error($logMessage,$context);
+                $written++;
             }
+        } catch(\Throwable $e) {
+            // 只推进已写入条数, 未写入的错误留给后续补写
+            self::state()['logged']=$from+$written;
+            return $e;
+        }
+        self::state()['logged']=$from+$written;
+        return null;
+    }
+
+    /**
+     * 落盘日志缓冲
+     *
+     * - 错误出口必须先写日志再输出错误页, 不等请求结束
+     *
+     * @access private
+     * @param ContainerContract|null $container 请求容器(null = 门面默认实现)
+     * @return \Throwable|null 落盘失败时的异常
+     */
+    private static function flushLogs(?ContainerContract $container=null): ?\Throwable {
+        try {
+            // 优先刷容器注入的实现, 保证自定义 LogInterface 的缓冲同样落盘
+            if($container!==null) {
+                try {
+                    $container->get(LogInterface::class)->flush();
+                    return null;
+                } catch(\Throwable) {
+                    // 容器未绑定契约时回落到门面默认实现
+                }
+            }
+            Log::flush();
         } catch(\Throwable $e) {
             return $e;
         }

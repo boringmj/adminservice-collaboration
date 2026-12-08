@@ -4,7 +4,7 @@ namespace app\index\controller;
 
 use Exception;
 use base\Controller;
-use AdminService\Log;
+use base\LogInterface;
 use AdminService\DynamicProxy;
 use base\Attribute\AutowireMode;
 use base\Attribute\AutowireProperty;
@@ -17,9 +17,9 @@ class Index extends Controller {
 
     /**
      * 通过属性注入Log代理对象
-     * @var DynamicProxy<Log>
+     * @var DynamicProxy<LogInterface>
      */
-    #[AutowireProperty(Log::class,mode:AutowireMode::Proxy)]
+    #[AutowireProperty(LogInterface::class,mode:AutowireMode::Proxy)]
     private $log;
 
     /**

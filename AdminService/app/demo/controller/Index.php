@@ -99,8 +99,8 @@ class Index extends Controller {
     }
 
     public function log(): string {
-        // 通过 App::get() 传入自定义参数(如果不传入则会尝试自动注入,如果注入失败则会抛出异常)
-        App::get(Log::class,'debug')->write("This is a debug message in {app}.",array(
+        // 按渠道记录; 不传渠道时写默认日志文件
+        Log::channel('debug')->write("This is a debug message in {app}.",array(
             'app'=>App::getAppName()
         ));
         return "日志已写入。";
@@ -111,11 +111,8 @@ class Index extends Controller {
         // 如果传入的是顺位参数且该参数同样不符合形参类型,则该参数不计入顺位参数的位置且同样使用默认值或抛出异常
 
         // 调用类方法(如果第一个参数是类名则会自动实例化,如果是对象会直接调用)
-        App::exec_class_function(Log::class,'write',array(
-            'This is a debug message in {app} demo.',
-            array(
-                'app'=>App::getAppName()
-            )
+        Log::write('This is a debug message in {app} demo.',array(
+            'app'=>App::getAppName()
         ));
         // 调用函数
         return App::exec_function('\AdminService\common\json',array(

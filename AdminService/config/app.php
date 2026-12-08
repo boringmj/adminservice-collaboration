@@ -33,6 +33,7 @@ return array(
         \base\Request::class=>HttpRequest::class,
         \base\ConfigInterface::class=>Repository::class,
         \base\CacheInterface::class=>Cache::class,
+        \base\LogInterface::class=>\AdminService\Log\Logger::class,
         \base\RuntimePathInterface::class=>RuntimePath::class,
     )
 );

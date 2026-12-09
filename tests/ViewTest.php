@@ -22,6 +22,7 @@ use function is_resource;
 use function mkdir;
 use function proc_close;
 use function proc_open;
+use function realpath;
 use function rmdir;
 use function stream_get_contents;
 use function stream_get_wrappers;
@@ -249,6 +250,82 @@ class ViewTest extends TestCase {
             'view'=>array('allowed_paths'=>array())
         ));
         $this->assertSame(array(),\AdminService\View\AllowedRoots::fromConfig($config));
+    }
+
+    /**
+     * 测试允许根目录按配置值记忆
+     *
+     * - 同一配置值只解析一次; 目录删除后仍复用已解析结果
+     *
+     * @return void
+     */
+    public function testAllowedRootsMemoizedByConfig(): void {
+        $dir=sys_get_temp_dir().'/as_view_roots_'.uniqid('',true);
+        mkdir($dir);
+        $real=realpath($dir);
+        $config=new \AdminService\Config\Repository(array(
+            'app'=>array('path'=>$dir),
+            'view'=>array('allowed_paths'=>array())
+        ));
+        try {
+            $this->assertSame(array($real),\AdminService\View\AllowedRoots::fromConfig($config));
+            rmdir($dir);
+            $this->assertSame(array($real),\AdminService\View\AllowedRoots::fromConfig($config));
+        } finally {
+            @rmdir($dir);
+            \AdminService\View\AllowedRoots::reset();
+        }
+    }
+
+    /**
+     * 测试配置值变化后重新解析允许根目录
+     *
+     * @return void
+     */
+    public function testAllowedRootsCacheInvalidatedByConfig(): void {
+        $first=sys_get_temp_dir().'/as_view_roots_'.uniqid('',true);
+        $second=sys_get_temp_dir().'/as_view_roots_'.uniqid('',true);
+        mkdir($first);
+        mkdir($second);
+        try {
+            $config=new \AdminService\Config\Repository(array(
+                'app'=>array('path'=>$first),
+                'view'=>array('allowed_paths'=>array())
+            ));
+            $this->assertSame(array(realpath($first)),\AdminService\View\AllowedRoots::fromConfig($config));
+            $config=new \AdminService\Config\Repository(array(
+                'app'=>array('path'=>$second),
+                'view'=>array('allowed_paths'=>array())
+            ));
+            $this->assertSame(array(realpath($second)),\AdminService\View\AllowedRoots::fromConfig($config));
+        } finally {
+            @rmdir($first);
+            @rmdir($second);
+            \AdminService\View\AllowedRoots::reset();
+        }
+    }
+
+    /**
+     * 测试解析失败不记忆
+     *
+     * - 目录在运行期创建后, 下一次调用应能解析
+     *
+     * @return void
+     */
+    public function testAllowedRootsDoNotCacheFailedResolution(): void {
+        $dir=sys_get_temp_dir().'/as_view_roots_'.uniqid('',true);
+        $config=new \AdminService\Config\Repository(array(
+            'app'=>array('path'=>$dir),
+            'view'=>array('allowed_paths'=>array())
+        ));
+        $this->assertSame(array(),\AdminService\View\AllowedRoots::fromConfig($config));
+        mkdir($dir);
+        try {
+            $this->assertSame(array(realpath($dir)),\AdminService\View\AllowedRoots::fromConfig($config));
+        } finally {
+            @rmdir($dir);
+            \AdminService\View\AllowedRoots::reset();
+        }
     }
 
     /**

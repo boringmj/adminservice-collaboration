@@ -25,9 +25,11 @@ function load_framework_config(): void {
     Runtime::path();
     $loader=new Loader(dirname(__DIR__).'/AdminService/config');
     $config=new Repository($loader->load(),\AdminService\env_snapshot());
-    // 默认 Runtime 指向项目 runtime 时, 编译缓存隔离到临时目录, 避免用例写入项目缓存
-    if(test_is_inside_project(Runtime::path(),dirname(__DIR__)))
+    // 默认 Runtime 指向项目 runtime 时, 编译缓存与日志隔离到临时目录, 避免用例写入项目缓存与日志
+    if(test_is_inside_project(Runtime::path(),dirname(__DIR__))) {
         $config->put('cache.path',test_cache_root());
+        $config->put('log.path',test_temp_root().'/log');
+    }
     date_default_timezone_set((string)$config->get('app.timezone','Asia/Shanghai'));
     Config::setRepository($config);
 }
@@ -66,21 +68,30 @@ function test_absolute_path(string $path): string {
 }
 
 /**
- * 测试进程的编译缓存根目录
+ * 测试进程的临时目录根
  *
  * - 首次调用时生成唯一临时目录, 进程退出时递归删除
  *
  * @return string
  */
-function test_cache_root(): string {
+function test_temp_root(): string {
     static $root=null;
     if($root!==null)
         return $root;
-    $base=str_replace('\\','/',sys_get_temp_dir()).'/adminservice_test_cache_'.getmypid().'_'.uniqid('',true);
+    $base=str_replace('\\','/',sys_get_temp_dir()).'/adminservice_test_'.getmypid().'_'.uniqid('',true);
     register_shutdown_function(static function() use($base): void {
         test_remove_path($base);
     });
-    return $root=$base.'/cache';
+    return $root=$base;
+}
+
+/**
+ * 测试进程的编译缓存根目录
+ *
+ * @return string
+ */
+function test_cache_root(): string {
+    return test_temp_root().'/cache';
 }
 
 /**

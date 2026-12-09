@@ -122,6 +122,26 @@ class RuntimeTest extends TestCase {
     }
 
     /**
+     * 测试: 默认 runtime 位于项目内时测试引导隔离缓存与日志
+     *
+     * - 用例不得写入项目 `AdminService/runtime` 下的缓存与日志
+     *
+     * @return void
+     */
+    public function testBootstrapIsolatesProjectRuntimeWrites(): void {
+        Runtime::setPath(dirname(__DIR__).'/AdminService/runtime');
+        load_framework_config();
+        $this->assertFalse(
+            test_is_inside_project((string)Config::get('cache.path'),dirname(__DIR__)),
+            '编译缓存不应落在项目目录内'
+        );
+        $this->assertFalse(
+            test_is_inside_project((string)Config::get('log.path'),dirname(__DIR__)),
+            '日志目录不应落在项目目录内'
+        );
+    }
+
+    /**
      * 测试: 通用缓存与编译缓存配置键存在
      *
      * @return void

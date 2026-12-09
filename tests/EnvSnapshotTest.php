@@ -64,6 +64,18 @@ class EnvSnapshotTest extends TestCase {
     }
 
     /**
+     * 测试: 测试引导把环境快照隔离到临时目录
+     *
+     * - 用例与子进程不写项目 runtime 下的 `env.cache.php`
+     *
+     * @return void
+     */
+    public function testBootstrapIsolatesEnvCachePath(): void {
+        $this->assertTrue(EnvCache::hasPathOverride(),'测试引导应指定环境快照路径');
+        $this->assertFalse(test_is_inside_project(EnvCache::path(),dirname(__DIR__)),'环境快照不应落在项目目录内');
+    }
+
+    /**
      * 测试: Runtime::reload 重新读取 env 并重算路径
      *
      * @return void

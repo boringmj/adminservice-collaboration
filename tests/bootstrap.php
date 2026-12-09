@@ -3,6 +3,7 @@
 require __DIR__.'/../vendor/autoload.php';
 
 use AdminService\App;
+use AdminService\Cache\EnvCache;
 use AdminService\Config;
 use AdminService\Config\Loader;
 use AdminService\Config\Repository;
@@ -149,6 +150,10 @@ function load_test_functions(): void {
             include_once $file;
     }
 }
+
+// 测试进程与子进程统一使用临时环境快照, 避免改写项目 runtime 下的 env.cache.php
+if(!EnvCache::hasPathOverride())
+    putenv('ADMINSERVICE_TEST_ENV_CACHE='.test_cache_root().'/compile/env.cache.php');
 
 // 初始化测试配置与函数库
 load_test_config();

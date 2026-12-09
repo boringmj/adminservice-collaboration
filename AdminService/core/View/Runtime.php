@@ -5,6 +5,7 @@ namespace AdminService\View;
 use AdminService\Exception;
 
 use function array_key_exists;
+use function array_slice;
 use function count;
 use function htmlspecialchars;
 use function is_array;
@@ -18,10 +19,11 @@ use function json_last_error_msg;
  * 模板运行时助手
  *
  * - 编译产物与解释器共用, 保证两条渲染路径的数据读取与转义一致
+ * - 循环变量以覆盖层传入, 不为每轮循环复制整份模板数据
  *
  * @access public
  * @package AdminService\View
- * @version 1.0.0
+ * @version 1.1.0
  */
 final class Runtime {
 
@@ -37,14 +39,33 @@ final class Runtime {
      * 按路径读取数据
      *
      * - 数组与对象都支持; 键不存在或值为 null 时返回 null
+     * - `$scope` 为当前循环变量的覆盖层, 首段命中时从循环值继续解析
      *
      * @access public
      * @param array<string,mixed> $data 模板数据
      * @param array<int,int|string> $path 路径段
+     * @param array<string,mixed> $scope 循环变量覆盖层
      * @return mixed
      */
-    public static function get(array $data,array $path): mixed {
-        $value=$data;
+    public static function get(array $data,array $path,array $scope=array()): mixed {
+        if($path!==array()&&$scope!==array()&&array_key_exists($path[0],$scope)) {
+            $value=$scope[$path[0]];
+            if(count($path)===1)
+                return $value;
+            return self::resolve($value,array_slice($path,1));
+        }
+        return self::resolve($data,$path);
+    }
+
+    /**
+     * 沿路径解析值
+     *
+     * @access private
+     * @param mixed $value 起始值
+     * @param array<int,int|string> $path 路径段
+     * @return mixed
+     */
+    private static function resolve(mixed $value,array $path): mixed {
         foreach($path as $key) {
             if(is_array($value)) {
                 if(!array_key_exists($key,$value))
@@ -62,6 +83,21 @@ final class Runtime {
             return null;
         }
         return $value;
+    }
+
+    /**
+     * 把循环变量覆盖层写回数据副本
+     *
+     * - 仅用于嵌套循环变量路径的回退路径, 结果与逐层复制循环数据一致
+     *
+     * @access public
+     * @param array<string,mixed> $data 目标数据
+     * @param array<string,mixed> $scope 循环变量覆盖层
+     * @return void
+     */
+    public static function applyScope(array &$data,array $scope): void {
+        foreach($scope as $key=>$value)
+            $data[$key]=$value;
     }
 
     /**

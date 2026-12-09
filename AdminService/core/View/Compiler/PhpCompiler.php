@@ -16,23 +16,25 @@ use base\View\CodeTemplateCompilerInterface;
 use base\View\CompiledTemplateInterface;
 use base\View\TemplateSourceInterface;
 
+use function count;
 use function var_export;
 
 /**
  * PHP 模板编译器
  *
  * - 同一棵 AST 可生成解释产物或 PHP 闭包代码
+ * - 循环变量以覆盖层传递, 不生成逐轮复制数据的代码
  *
  * @access public
  * @package AdminService\View\Compiler
- * @version 1.0.0
+ * @version 1.1.0
  */
 final class PhpCompiler implements CodeTemplateCompilerInterface {
 
     /**
      * 编译器版本
      */
-    public const VERSION='2';
+    public const VERSION='3';
 
     /**
      * 解析器
@@ -82,7 +84,8 @@ final class PhpCompiler implements CodeTemplateCompilerInterface {
         $nodes=$this->parser->parse($source->content(),$source->path()??'string template');
         return "static function(array \$data): string {\n"
             ."\$out='';\n"
-            .$this->compileNodes($nodes,'$data')
+            ."\$__scope0=array();\n"
+            .$this->compileNodes($nodes,'$data','$__scope0',false)
             ."return \$out;\n"
             ."}";
     }
@@ -93,9 +96,11 @@ final class PhpCompiler implements CodeTemplateCompilerInterface {
      * @access private
      * @param array<int,mixed> $nodes 节点
      * @param string $dataVar 数据变量名
+     * @param string $scopeVar 循环变量覆盖层变量名
+     * @param bool $scoped 当前是否处于循环变量作用域
      * @return string
      */
-    private function compileNodes(array $nodes,string $dataVar): string {
+    private function compileNodes(array $nodes,string $dataVar,string $scopeVar,bool $scoped): string {
         $code='';
         foreach($nodes as $node) {
             if($node instanceof TextNode) {
@@ -105,16 +110,15 @@ final class PhpCompiler implements CodeTemplateCompilerInterface {
             if($node instanceof EchoNode) {
                 $method=$node->escape?'escape':'raw';
                 $code.='$out.=\AdminService\View\Runtime::'.$method
-                    .'(\AdminService\View\Runtime::get('.$dataVar.','
-                    .var_export($node->path,true)."));\n";
+                    .'('.$this->readCode($node->path,$dataVar,$scopeVar,$scoped).");\n";
                 continue;
             }
             if($node instanceof IfNode) {
-                $code.='if('.$this->compileExpression($node->condition,$dataVar)."){\n"
-                    .$this->compileNodes($node->then,$dataVar)
+                $code.='if('.$this->compileExpression($node->condition,$dataVar,$scopeVar,$scoped)."){\n"
+                    .$this->compileNodes($node->then,$dataVar,$scopeVar,$scoped)
                     ."}\n";
                 if($node->else!==array())
-                    $code.="else{\n".$this->compileNodes($node->else,$dataVar)."}\n";
+                    $code.="else{\n".$this->compileNodes($node->else,$dataVar,$scopeVar,$scoped)."}\n";
                 continue;
             }
             if($node instanceof ForeachNode) {
@@ -122,21 +126,46 @@ final class PhpCompiler implements CodeTemplateCompilerInterface {
                 $items='$__items'.$index;
                 $key='$__key'.$index;
                 $value='$__value'.$index;
-                $child='$data'.$index;
+                $childScope='$__scope'.$index;
                 $code.=$items.'=\AdminService\View\Runtime::iterable('
-                    .'\AdminService\View\Runtime::get('.$dataVar.','
-                    .var_export($node->source,true)."));\n";
+                    .$this->readCode($node->source,$dataVar,$scopeVar,$scoped).");\n";
                 $code.='foreach('.$items.' as '.$key.'=>'.$value."){\n";
+                if(count($node->item)===1&&($node->key===null||count($node->key)===1)) {
+                    $code.=$childScope.'='.($scoped?$scopeVar:'array()').";\n";
+                    $code.=$childScope.'['.var_export($node->item[0],true).']='.$value.";\n";
+                    if($node->key!==null)
+                        $code.=$childScope.'['.var_export($node->key[0],true).']='.$key.";\n";
+                    $code.=$this->compileNodes($node->body,$dataVar,$childScope,true)."}\n";
+                    continue;
+                }
+                $child='$__data'.$index;
                 $code.=$child.'='.$dataVar.";\n";
+                if($scoped)
+                    $code.='\AdminService\View\Runtime::applyScope('.$child.','.$scopeVar.");\n";
                 $code.='\AdminService\View\Runtime::assign('.$child.','
                     .var_export($node->item,true).','.$value.");\n";
                 if($node->key!==null)
                     $code.='\AdminService\View\Runtime::assign('.$child.','
                         .var_export($node->key,true).','.$key.");\n";
-                $code.=$this->compileNodes($node->body,$child)."}\n";
+                $code.=$this->compileNodes($node->body,$child,$scopeVar,false)."}\n";
             }
         }
         return $code;
+    }
+
+    /**
+     * 生成按路径读取的代码
+     *
+     * @access private
+     * @param array<int,int|string> $path 路径段
+     * @param string $dataVar 数据变量名
+     * @param string $scopeVar 循环变量覆盖层变量名
+     * @param bool $scoped 当前是否处于循环变量作用域
+     * @return string
+     */
+    private function readCode(array $path,string $dataVar,string $scopeVar,bool $scoped): string {
+        return '\AdminService\View\Runtime::get('.$dataVar.','.var_export($path,true)
+            .($scoped?','.$scopeVar:'').')';
     }
 
     /**
@@ -145,24 +174,25 @@ final class PhpCompiler implements CodeTemplateCompilerInterface {
      * @access private
      * @param ExpressionInterface $expression 表达式
      * @param string $dataVar 数据变量名
+     * @param string $scopeVar 循环变量覆盖层变量名
+     * @param bool $scoped 当前是否处于循环变量作用域
      * @return string
      */
-    private function compileExpression(ExpressionInterface $expression,string $dataVar): string {
+    private function compileExpression(ExpressionInterface $expression,string $dataVar,string $scopeVar,bool $scoped): string {
         if($expression instanceof Literal)
             return var_export($expression->value,true);
         if($expression instanceof Variable)
-            return '\AdminService\View\Runtime::get('.$dataVar.','
-                .var_export($expression->path,true).')';
+            return $this->readCode($expression->path,$dataVar,$scopeVar,$scoped);
         if($expression instanceof Unary) {
-            $operand=$this->compileExpression($expression->operand,$dataVar);
+            $operand=$this->compileExpression($expression->operand,$dataVar,$scopeVar,$scoped);
             if($expression->operator==='!')
                 return '(!'.$operand.')';
             return '(-\AdminService\View\Runtime::number('.$operand.'))';
         }
         if($expression instanceof Binary)
-            return '('.$this->compileExpression($expression->left,$dataVar)
+            return '('.$this->compileExpression($expression->left,$dataVar,$scopeVar,$scoped)
                 .' '.$expression->operator.' '
-                .$this->compileExpression($expression->right,$dataVar).')';
+                .$this->compileExpression($expression->right,$dataVar,$scopeVar,$scoped).')';
         return 'false';
     }
 

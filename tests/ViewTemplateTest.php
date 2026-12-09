@@ -71,6 +71,60 @@ class ViewTemplateTest extends TestCase {
     }
 
     /**
+     * 测试嵌套循环内层遮蔽同名变量后外层值恢复
+     *
+     * @return void
+     */
+    public function testNestedForeachShadowsAndRestoresVariable(): void {
+        $template='{{foreach $rows as $row}}{{$row.name}}[{{foreach $row.tags as $row}}{{$row}},{{/foreach}}]{{$row.name}};{{/foreach}}';
+        $data=array('rows'=>array(
+            array('name'=>'a','tags'=>array('x','y')),
+            array('name'=>'b','tags'=>array())
+        ));
+        $this->assertSame('a[x,y,]a;b[]b;',$this->render($template,$data));
+    }
+
+    /**
+     * 测试嵌套循环读取外层循环变量
+     *
+     * @return void
+     */
+    public function testNestedForeachReadsOuterVariable(): void {
+        $template='{{foreach $groups as $group}}{{foreach $group.items as $k=>$v}}{{$group.name}}{{$k}}{{$v}};{{/foreach}}{{/foreach}}';
+        $data=array('groups'=>array(
+            array('name'=>'g1','items'=>array(1,2)),
+            array('name'=>'g2','items'=>array(3))
+        ));
+        $this->assertSame('g101;g112;g203;',$this->render($template,$data));
+    }
+
+    /**
+     * 测试嵌套循环变量路径按数据副本写入
+     *
+     * @return void
+     */
+    public function testForeachNestedVariablePathWritesIntoDataCopy(): void {
+        $template='{{foreach $values as $slot.value}}{{$slot.value}}/{{$slot.other}};{{/foreach}}';
+        $data=array('values'=>array('v1','v2'),'slot'=>array('other'=>1));
+        $this->assertSame('v1/1;v2/1;',$this->render($template,$data));
+    }
+
+    /**
+     * 测试嵌套循环变量路径保留外层循环变量
+     *
+     * @return void
+     */
+    public function testForeachNestedVariablePathKeepsOuterLoopVariable(): void {
+        $template='{{foreach $groups as $group}}{{foreach $values as $slot.value}}{{$group.name}}:{{$slot.value}}/{{$slot.other}};{{/foreach}}{{/foreach}}';
+        $data=array(
+            'groups'=>array(array('name'=>'g1')),
+            'values'=>array('v1'),
+            'slot'=>array('other'=>1)
+        );
+        $this->assertSame('g1:v1/1;',$this->render($template,$data));
+    }
+
+    /**
      * 测试条件中的字符串字面量
      *
      * @return void

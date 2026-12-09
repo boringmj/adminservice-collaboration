@@ -196,6 +196,45 @@ class ViewCacheTest extends TestCase {
     }
 
     /**
+     * 测试嵌套循环与变量遮蔽下编译产物与解释器输出一致
+     *
+     * @return void
+     */
+    public function testCompiledMatchesInterpretedForNestedLoops(): void {
+        file_put_contents(
+            $this->template,
+            '{{foreach $rows as $row}}{{$row.name}}[{{foreach $row.tags as $row}}{{$row}},{{/foreach}}]{{$row.name}};{{/foreach}}'
+        );
+        $data=array('rows'=>array(
+            array('name'=>'a','tags'=>array('x','y')),
+            array('name'=>'b','tags'=>array())
+        ));
+        $compiler=new PhpCompiler();
+        $expected=$compiler->compile(new FileSource($this->template))->render($data);
+        $actual=(new FileCache($this->config('always')))->load(new FileSource($this->template),$compiler)->render($data);
+        $this->assertSame($expected,$actual);
+        $this->assertSame('a[x,y,]a;b[]b;',$actual);
+    }
+
+    /**
+     * 测试嵌套循环变量路径下编译产物与解释器输出一致
+     *
+     * @return void
+     */
+    public function testCompiledMatchesInterpretedForNestedVariablePath(): void {
+        file_put_contents(
+            $this->template,
+            '{{foreach $values as $slot.value}}{{$slot.value}}/{{$slot.other}};{{/foreach}}'
+        );
+        $data=array('values'=>array('v1','v2'),'slot'=>array('other'=>1));
+        $compiler=new PhpCompiler();
+        $expected=$compiler->compile(new FileSource($this->template))->render($data);
+        $actual=(new FileCache($this->config('always')))->load(new FileSource($this->template),$compiler)->render($data);
+        $this->assertSame($expected,$actual);
+        $this->assertSame('v1/1;v2/1;',$actual);
+    }
+
+    /**
      * 测试构建命令会刷新已变化模板
      *
      * - `auto` + 非 debug 时读取路径零探测, 但 build() 必须重新编译

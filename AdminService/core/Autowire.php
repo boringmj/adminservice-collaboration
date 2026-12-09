@@ -690,24 +690,26 @@ final class Autowire implements AutowireInterface {
     }
 
     /**
-     * 登记 Setter 延迟注入任务
+     * 登记方法延迟注入任务
      *
      * @access private
-     * @param ReflectionMethod $method Setter 方法
+     * @param ReflectionMethod $method 目标方法
      * @param object $instance 目标对象
      * @param ReflectionClass<object> $ref 目标对象的反射类
-     * @param ReflectionParameter $parameter Setter 的唯一形参
+     * @param ReflectionParameter $parameter 方法的唯一形参
      * @param ?string $explicit_class 显式类名
+     * @param 'setter'|'method' $kind 注解类别, 用于失败信息
      * @return void
      */
-    private function deferSetter(
+    private function deferMethod(
         ReflectionMethod $method,
         object $instance,
         ReflectionClass $ref,
         ReflectionParameter $parameter,
-        ?string $explicit_class
+        ?string $explicit_class,
+        string $kind='method'
     ): void {
-        $this->defer(function() use($method,$instance,$ref,$parameter,$explicit_class): void {
+        $this->defer(function() use($method,$instance,$ref,$parameter,$explicit_class,$kind): void {
             try {
                 $flags=array();
                 $value=$this->getReflectionPropertyValue(
@@ -720,52 +722,7 @@ final class Autowire implements AutowireInterface {
                 $method->invoke($instance,$value);
             } catch(\Throwable $e) {
                 throw new AutowireException(
-                    'Deferred injection failed for setter "'.$method->getName().'" of class "'.
-                    $ref->getName().'": '.$e->getMessage(),
-                    0,
-                    array(
-                        'method'=>$method->getName(),
-                        'class'=>$ref->getName(),
-                        'mode'=>AutowireMode::Deferred->value
-                    ),
-                    $e
-                );
-            }
-        });
-    }
-
-    /**
-     * 登记单依赖方法延迟注入任务
-     *
-     * @access private
-     * @param ReflectionMethod $method 目标方法
-     * @param object $instance 目标对象
-     * @param ReflectionClass<object> $ref 目标对象的反射类
-     * @param ReflectionParameter $parameter 方法的唯一形参
-     * @param ?string $explicit_class 显式类名
-     * @return void
-     */
-    private function deferMethod(
-        ReflectionMethod $method,
-        object $instance,
-        ReflectionClass $ref,
-        ReflectionParameter $parameter,
-        ?string $explicit_class
-    ): void {
-        $this->defer(function() use($method,$instance,$ref,$parameter,$explicit_class): void {
-            try {
-                $flags=array();
-                $value=$this->getReflectionPropertyValue(
-                    $parameter,
-                    $ref,
-                    $explicit_class,
-                    AutowireMode::Normal,
-                    $flags
-                );
-                $method->invokeArgs($instance,array($value));
-            } catch(\Throwable $e) {
-                throw new AutowireException(
-                    'Deferred injection failed for method "'.$method->getName().'" of class "'.
+                    'Deferred injection failed for '.$kind.' "'.$method->getName().'" of class "'.
                     $ref->getName().'": '.$e->getMessage(),
                     0,
                     array(
@@ -909,24 +866,9 @@ final class Autowire implements AutowireInterface {
                         'Parameter "'.$param->getName().'" of method "'.$method->getName().'" of class "'.$ref->getName().
                         '" is annotated with #[Config], which is not applied here: annotate the method itself with #[Config] to inject a config value.',
                     );
-                // 获取 AutowireSetter 实例
+                // 获取 AutowireSetter 实例并注入
                 $autowire_attr=$attributes[0]->newInstance();
-                // 获取需要注入的对象
-                $explicit_class=$autowire_attr->getName();
-                $mode=$autowire_attr->getMode();
-                if($mode===AutowireMode::Deferred) {
-                    $this->deferSetter($method,$instance,$ref,$param,$explicit_class);
-                    continue;
-                }
-                $make_object=$this->getReflectionPropertyValue(
-                    $param,
-                    $ref,
-                    $explicit_class,
-                    $mode,
-                    $flags
-                );
-                // 注入对象
-                $method->invoke($instance, $make_object);
+                $this->injectMethodDependency($method,$instance,$ref,$param,$autowire_attr,$flags,'setter');
             }
         } catch(CircularDependencyException $e) {
             // 循环依赖按异常类型驱动可选参数回落, 包裹成 AutowireException 会使回落失效
@@ -999,7 +941,6 @@ final class Autowire implements AutowireInterface {
                     if(empty($attributes))
                         continue;
                     $autowire_attr=$attributes[0]->newInstance();
-                    $mode=$autowire_attr->getMode();
                     $params=$method->getParameters();
                     if($autowire_attr->getName()===null)
                         throw new AutowireException(
@@ -1019,19 +960,10 @@ final class Autowire implements AutowireInterface {
                             '" is annotated with #[Config], which is not applied here: '.
                             '#[AutowireMethod] injects an explicit service; use #[AutowireLifecycle] for config-driven lifecycle parameters.',
                         );
-                    if($mode===AutowireMode::Deferred) {
-                        $this->deferMethod($method,$instance,$ref,$params[0],$autowire_attr->getName());
-                        continue;
-                    }
-                    $args=array($this->getReflectionPropertyValue(
-                        $params[0],
-                        $ref,
-                        $autowire_attr->getName(),
-                        $mode,
-                        $flags
-                    ));
+                    $this->injectMethodDependency($method,$instance,$ref,$params[0],$autowire_attr,$flags);
+                    continue;
                 }
-                // 调用方法
+                // 调用生命周期方法
                 $method->invokeArgs($instance,$args);
             }
         } catch(CircularDependencyException $e) {
@@ -1048,6 +980,43 @@ final class Autowire implements AutowireInterface {
                 $e
             );
         }
+    }
+
+    /**
+     * 注入方法上的单个显式依赖
+     *
+     * - `Deferred` 登记到当前执行流, 其余模式立即解析并调用
+     *
+     * @access private
+     * @param ReflectionMethod $method 目标方法
+     * @param object $instance 目标对象
+     * @param ReflectionClass<object> $ref 目标对象的反射类
+     * @param ReflectionParameter $parameter 方法的唯一形参
+     * @param AutowireSetter|AutowireMethod $attribute 注入注解
+     * @param array<mixed> $flags 标识(请不要传入该参数,该参数主要用于防止依赖注入死循环)
+     * @param 'setter'|'method' $kind 注解类别, 用于延迟注入失败信息
+     * @return void
+     * @throws AutowireException
+     */
+    private function injectMethodDependency(
+        ReflectionMethod $method,
+        object $instance,
+        ReflectionClass $ref,
+        ReflectionParameter $parameter,
+        AutowireSetter|AutowireMethod $attribute,
+        array &$flags,
+        string $kind='method'
+    ): void {
+        $explicit_class=$attribute->getName();
+        $mode=$attribute->getMode();
+        if($mode===AutowireMode::Deferred) {
+            $this->deferMethod($method,$instance,$ref,$parameter,$explicit_class,$kind);
+            return;
+        }
+        $method->invoke(
+            $instance,
+            $this->getReflectionPropertyValue($parameter,$ref,$explicit_class,$mode,$flags)
+        );
     }
 
     /**

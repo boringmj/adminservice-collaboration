@@ -651,22 +651,14 @@ final class RouteItem {
                 throw new Exception('Route parameter binding must use non-empty string names.',-422,array(
                     'path'=>$this->path
                 ));
-            if(!in_array($source,$this->params,true))
-                throw new Exception('Route parameter binding references an unknown parameter.',-422,array(
-                    'path'=>$this->path,
-                    'name'=>$source
-                ));
+            $this->assertBindingSource($source);
             if(preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/',$target)!==1)
                 throw new Exception('Route parameter binding target is not a valid variable name.',-422,array(
                     'path'=>$this->path,
                     'name'=>$source,
                     'target'=>$target
                 ));
-            if(array_key_exists($target,$targets))
-                throw new Exception('Route parameter binding target is duplicated.',-422,array(
-                    'path'=>$this->path,
-                    'target'=>$target
-                ));
+            $this->assertUniqueBindingTarget($target,$targets);
             $targets[$target]=true;
         }
         $this->bindings=$merged;
@@ -708,26 +700,51 @@ final class RouteItem {
         $bindings=array_merge($this->bindings,$parameter_bindings);
         $targets=array();
         foreach($bindings as $source=>$target) {
-            if(!in_array($source,$this->params,true))
-                throw new Exception('Route parameter binding references an unknown parameter.',-422,array(
-                    'path'=>$this->path,
-                    'name'=>$source
-                ));
+            $this->assertBindingSource($source);
             if(!array_key_exists($target,$parameter_names))
                 throw new Exception('Route parameter binding target is not a handler parameter.',-422,array(
                     'path'=>$this->path,
                     'name'=>$source,
                     'target'=>$target
                 ));
-            if(array_key_exists($target,$targets))
-                throw new Exception('Route parameter binding target is duplicated.',-422,array(
-                    'path'=>$this->path,
-                    'target'=>$target
-                ));
+            $this->assertUniqueBindingTarget($target,$targets);
             $targets[$target]=true;
         }
         $this->resolved_bindings=$bindings;
         return $bindings;
+    }
+
+    /**
+     * 校验绑定来源是路由已声明的占位符
+     *
+     * @access private
+     * @param string $source 占位符名
+     * @return void
+     * @throws Exception 占位符不存在
+     */
+    private function assertBindingSource(string $source): void {
+        if(!in_array($source,$this->params,true))
+            throw new Exception('Route parameter binding references an unknown parameter.',-422,array(
+                'path'=>$this->path,
+                'name'=>$source
+            ));
+    }
+
+    /**
+     * 校验绑定目标未被其它来源占用
+     *
+     * @access private
+     * @param string $target 控制器形参名
+     * @param array<string,true> $targets 已占用的目标
+     * @return void
+     * @throws Exception 目标重复
+     */
+    private function assertUniqueBindingTarget(string $target,array $targets): void {
+        if(array_key_exists($target,$targets))
+            throw new Exception('Route parameter binding target is duplicated.',-422,array(
+                'path'=>$this->path,
+                'target'=>$target
+            ));
     }
 
     /**

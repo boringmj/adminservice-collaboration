@@ -9,6 +9,7 @@ use AdminService\Application;
 use AdminService\Config;
 use AdminService\Config\Repository;
 use AdminService\Container;
+use AdminService\ContextStorage;
 use AdminService\Error;
 use AdminService\Exception;
 use AdminService\Http\NotFoundException;
@@ -38,8 +39,10 @@ use Tests\Fixtures\RenderScopeProcessor;
 use Tests\Fixtures\StreamProbeController;
 use Tests\Fixtures\ThrowingHasInstanceContainer;
 use Tests\Fixtures\ThrowingSession;
+use Tests\Fixtures\WarmProbeController;
 
 use function AdminService\env_reset;
+use function class_exists;
 use function dirname;
 use function file_get_contents;
 use function file_put_contents;
@@ -164,6 +167,59 @@ class WorkerTest extends TestCase {
                 App::setInstance($old_app);
             if($old_config!==null)
                 Config::setRepository($old_config);
+        }
+    }
+
+    /**
+     * 测试: 预热装配路由与请求作用域, 不实例化控制器
+     *
+     * @return void
+     */
+    public function testWarmBuildsRouteTableWithoutInstantiatingController(): void {
+        $old_config=Config::repository();
+        $old_app=App::hasInstance()?App::getInstance():null;
+        $route=tempnam(sys_get_temp_dir(),'worker_warm_route_');
+        $log_dir=sys_get_temp_dir().'/adminservice_worker_log_'.uniqid();
+        file_put_contents($route,"<?php\nreturn function(\\AdminService\\Router\\Router \$router): void {\n"
+            ."\$router->get('/warm',array(\\Tests\\Fixtures\\WarmProbeController::class,'index'));\n"
+            ."};\n");
+        mkdir($log_dir);
+        $configs=Config::all();
+        $configs['route']['files']=array($route);
+        $configs['log']['path']=$log_dir;
+        $configs['log']['default_file']='worker_test';
+        $configs['app']['debug']=false;
+        $config=Config::new($configs);
+        $app=(new Application(new Container(),$config))->init();
+        $worker=new Worker($app);
+        $before=ContextStorage::current();
+        try {
+            $this->assertFalse(class_exists(WarmProbeController::class,false),'预热前处理器类不应已加载');
+            $worker->warm();
+            $this->assertTrue(class_exists(WarmProbeController::class,false),'预热应加载处理器类');
+            $this->assertSame(0,WarmProbeController::$constructed,'预热不应实例化控制器');
+            $this->assertSame($before,ContextStorage::current(),'预热不应遗留请求上下文');
+
+            $worker->warm();
+            $this->assertSame(0,WarmProbeController::$constructed,'重复预热不应实例化控制器');
+
+            $response=$worker->handle(RequestFactory::create('GET','/warm'));
+            $this->assertSame(200,$response->status());
+            $this->assertSame('warm',trim($response->body()));
+            $this->assertSame(1,WarmProbeController::$constructed,'首个请求才实例化控制器');
+        } finally {
+            $worker->shutdown();
+            WarmProbeController::$constructed=0;
+            if($old_app!==null)
+                App::setInstance($old_app);
+            if($old_config!==null)
+                Config::setRepository($old_config);
+            if(is_file($route))
+                unlink($route);
+            if(is_file($log_dir.'/worker_test.log'))
+                unlink($log_dir.'/worker_test.log');
+            if(is_dir($log_dir))
+                rmdir($log_dir);
         }
     }
 

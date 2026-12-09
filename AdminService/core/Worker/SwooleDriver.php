@@ -8,6 +8,7 @@ use AdminService\exception\ClientDisconnectedException;
 use function class_exists;
 use function error_log;
 use function extension_loaded;
+use function get_class;
 use function gzencode;
 use function implode;
 use function is_array;
@@ -22,7 +23,7 @@ use function strtolower;
  *
  * @access public
  * @package AdminService\Worker
- * @version 1.0.0
+ * @version 1.1.0
  */
 final class SwooleDriver {
 
@@ -77,6 +78,17 @@ final class SwooleDriver {
             $settings['package_max_length']=$package_max_length;
         $server->set($settings);
         $worker=$this->worker;
+        $server->on('workerStart',static function(\Swoole\Server $server,int $worker_id) use($worker): void {
+            // 只预热 worker 进程, 不含 task worker
+            if($server->taskworker)
+                return;
+            try {
+                $worker->warm();
+            } catch(\Throwable $e) {
+                // 预热失败不影响进程启动; 首个请求会再次尝试 boot()
+                error_log('Worker warm-up failed: '.get_class($e).': '.$e->getMessage());
+            }
+        });
         $server->on('request',function(\Swoole\Http\Request $request,\Swoole\Http\Response $response) use($worker,$compressor): void {
             $written=false;
             $encoded=false;

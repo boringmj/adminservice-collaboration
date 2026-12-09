@@ -11,17 +11,22 @@ use AdminService\Exception;
 use AdminService\HttpRequest;
 use AdminService\Log;
 use AdminService\NativeSession;
+use AdminService\Pipeline;
 use AdminService\RequestContext;
 use AdminService\Response;
+use AdminService\Router\Router;
+use AdminService\Router\RouterFactory;
 use base\Container as ContainerContract;
 use base\Database\Db as BaseDb;
 use base\Orm\Model;
 use base\Request;
 use Throwable;
 
+use function class_exists;
 use function error_log;
 use function get_class;
 use function is_a;
+use function is_array;
 use function is_string;
 
 /**
@@ -32,7 +37,7 @@ use function is_string;
  *
  * @access public
  * @package AdminService\Worker
- * @version 1.0.0
+ * @version 1.1.0
  */
 final class Worker {
 
@@ -86,6 +91,93 @@ final class Worker {
             $this->booted=true;
         }
         return $this->application;
+    }
+
+    /**
+     * 预热进程
+     *
+     * - 装配路由表并加载处理器 / 中间件类; 不实例化控制器, 避免用户构造器副作用
+     * - 用空回调走一次请求作用域, 提前装配请求级对象
+     * - 失败向上抛出, 由驱动记录; 首个请求仍会再次尝试 boot()
+     *
+     * @access public
+     * @return void
+     * @throws Throwable
+     */
+    public function warm(): void {
+        $app=$this->boot();
+        $router=$this->warmRouter($app);
+        foreach($router->getRoutes() as $route) {
+            self::loadHandler($route->getHandler());
+            foreach($route->getMiddlewares() as $middleware)
+                self::loadMiddleware($middleware);
+            $controller_middlewares=$route->getCompiledControllerMiddlewares();
+            if(is_array($controller_middlewares))
+                foreach($controller_middlewares as $middleware)
+                    self::loadMiddleware($middleware);
+        }
+        foreach(Pipeline::normalize($app->config()->get('middlewares.request',array())) as $entry)
+            self::loadMiddleware($entry['middleware']);
+        $sources=RequestFactory::create('GET','/')->sources();
+        try {
+            $context=$app->handle(
+                static fn(ContainerContract $container): RequestContext => $container->get(RequestContext::class),
+                true,
+                static fn(ContainerContract $container): HttpRequest => $container->build(HttpRequest::class,sources:$sources)
+            );
+            if($context instanceof RequestContext)
+                $app->endRequest($context);
+        } catch(Throwable $e) {
+            // 预热异常可能留下未结束的请求态; 首个请求不能继承
+            Error::resetRequestStates();
+            try {
+                Log::flush();
+            } catch(Throwable $log_failure) {
+                error_log('Worker warm-up log flush failed: '.$log_failure->getMessage());
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * 装配应用级路由表
+     *
+     * @access private
+     * @param Application $app 应用
+     * @return Router
+     * @throws Exception
+     */
+    private function warmRouter(Application $app): Router {
+        $container=$app->container();
+        if(!$container->hasInstance(RouterFactory::class))
+            $container->instance(RouterFactory::class,new RouterFactory());
+        return $container->get(RouterFactory::class)->get($app->config());
+    }
+
+    /**
+     * 加载处理器类
+     *
+     * @access private
+     * @param mixed $handler 处理器(类名 / [类名, 方法] / 对象 / 闭包)
+     * @return void
+     */
+    private static function loadHandler(mixed $handler): void {
+        if(is_string($handler))
+            class_exists($handler);
+        elseif(is_array($handler)&&isset($handler[0])&&is_string($handler[0]))
+            class_exists($handler[0]);
+    }
+
+    /**
+     * 加载中间件类
+     *
+     * @access private
+     * @param mixed $middleware 中间件(类名或实例)
+     * @return void
+     */
+    private static function loadMiddleware(mixed $middleware): void {
+        if(is_string($middleware))
+            class_exists($middleware);
     }
 
     /**

@@ -196,10 +196,11 @@ final class Autowire implements AutowireInterface {
      * - 任务抛异常时清空剩余队列, 避免失败请求的延迟任务污染后续请求
      *
      * @access public
+     * @param string|null $key 执行流标识(null = 当前执行流)
      * @return void
      */
-    public function flushDeferred(): void {
-        $key=ExecutionFlow::key();
+    public function flushDeferred(?string $key=null): void {
+        $key??=ExecutionFlow::key();
         if($this->flushing_deferred[$key]??false)
             return;
         $this->flushing_deferred[$key]=true;
@@ -223,10 +224,12 @@ final class Autowire implements AutowireInterface {
      * 根对象构建失败时由容器调用, 避免把半成品对象的任务留到后续请求。
      *
      * @access public
+     * @param string|null $key 执行流标识(null = 当前执行流)
      * @return void
      */
-    public function clearDeferred(): void {
-        unset($this->deferred[ExecutionFlow::key()]);
+    public function clearDeferred(?string $key=null): void {
+        $key??=ExecutionFlow::key();
+        unset($this->deferred[$key]);
     }
 
     /**

@@ -260,13 +260,14 @@ final class Container implements \base\Container {
                     $real_class=$this->classes->getFirstInstantiableClass(array($type));
                     if($real_class===null)
                         continue;
-                    $stack=&$this->currentBuildStack();
+                    $key=ExecutionFlow::key();
+                    $stack=&$this->currentBuildStack($key);
                     // 可选的自引用参数交给参数解析器取默认值 / null, 不生成裸实例
                     if(in_array($real_class,$stack,true)
                         &&$param!==null
                         &&($param->isDefaultValueAvailable()||$param->allowsNull()))
                         return null;
-                    return $this->makeInternal($real_class,false,$stack);
+                    return $this->makeInternal($real_class,false,$stack,$key);
                 } catch(Exception|ReflectionException|\ArgumentCountError $e) {
                     $first_failure??=$e;
                     continue;
@@ -315,10 +316,11 @@ final class Container implements \base\Container {
      * - 延迟模式下只保留 dirty, 由 flushMetadata() 统一落盘
      *
      * @access private
+     * @param string $key 执行流标识
      * @return void
      */
-    private function flushMetadataIfRoot(): void {
-        if($this->buildStack()!==array()||$this->defer_metadata_flush)
+    private function flushMetadataIfRoot(string $key): void {
+        if($this->buildStack($key)!==array()||$this->defer_metadata_flush)
             return;
         $this->metadata->flush();
     }
@@ -333,7 +335,7 @@ final class Container implements \base\Container {
      * @param array<string> $types 类型列表
      * @return object|null
      */
-    private function getBoundInstance(array $types): ?object {
+    private function getBoundInstance(array $types,?string $key=null): ?object {
         foreach($types as $type) {
             if($type===''||$type==='NULL'||$type==='mixed')
                 continue;
@@ -346,8 +348,9 @@ final class Container implements \base\Container {
                 return $bound;
             // 闭包工厂绑定优先于自动实现类查找; 已登记实例仍优先
             if(isset($this->factory_container[$real])) {
-                $stack=&$this->currentBuildStack();
-                return $this->makeInternal($real,false,$stack);
+                $key??=ExecutionFlow::key();
+                $stack=&$this->currentBuildStack($key);
+                return $this->makeInternal($real,false,$stack,$key);
             }
             if(interface_exists($real)||(class_exists($real)&&$this->reflections->getClass($real)->isAbstract())) {
                 $implementation=$this->findBoundImplementation($real);
@@ -369,13 +372,14 @@ final class Container implements \base\Container {
      * @param object $object 新实例
      * @param object|null $bound 原登记实例
      * @param bool $is_force 是否强制新建
+     * @param string $key 执行流标识
      * @return void
      */
-    private function refreshAbstractRegistration(string $name,object $object,?object $bound,bool $is_force): void {
+    private function refreshAbstractRegistration(string $name,object $object,?object $bound,bool $is_force,string $key): void {
         if(!$is_force||$bound===null)
             return;
-        $this->buildSet($name,$object);
-        $this->refreshSelfRegistration($name,$object,$is_force);
+        $this->buildSet($name,$object,$key);
+        $this->refreshSelfRegistration($name,$object,$is_force,$key);
     }
 
     /**
@@ -388,15 +392,16 @@ final class Container implements \base\Container {
      * @param string $name 对象名
      * @param object $object 新实例
      * @param bool $is_force 是否强制新建
+     * @param string $key 执行流标识
      * @return void
      */
-    private function refreshSelfRegistration(string $name,object $object,bool $is_force): void {
+    private function refreshSelfRegistration(string $name,object $object,bool $is_force,string $key): void {
         if(!$is_force)
             return;
         if($name!==static::class&&$name!==\base\Container::class)
             return;
-        $this->journalOld('container',\base\Container::class);
-        $this->journalOld('container',static::class);
+        $this->journalOld('container',\base\Container::class,$key);
+        $this->journalOld('container',static::class,$key);
         $this->container[\base\Container::class]=$object;
         $this->container[static::class]=$object;
     }
@@ -549,8 +554,8 @@ final class Container implements \base\Container {
      * @throws Exception
      */
     public function get(string $name): object {
-        return $this->runRootBuild(function(array &$flags) use($name): object {
-            return $this->makeInternal($name,false,$flags);
+        return $this->runRootBuild(function(array &$flags,string $key) use($name): object {
+            return $this->makeInternal($name,false,$flags,$key);
         });
     }
 
@@ -565,10 +570,11 @@ final class Container implements \base\Container {
      *
      * @access private
      * @param string $name 已解析的真实类名
+     * @param string $key 执行流标识
      * @return object
      * @throws Exception
      */
-    private function createBare(string $name): object {
+    private function createBare(string $name,string $key): object {
         $name=$this->resolve($name);
         $bound=$this->findInstance($name);
         if($bound!==null)
@@ -578,7 +584,7 @@ final class Container implements \base\Container {
             throw new ClassUnavailableException('Class "'.$name.'" is not instantiable.');
         $constructor=$ref->getConstructor();
         if($constructor!==null&&$constructor->getNumberOfRequiredParameters()>0) {
-            $stack=$this->buildStack();
+            $stack=$this->buildStack($key);
             $stack[]=$name;
             throw new CircularDependencyException(
                 'Circular dependency detected while resolving "'.$name.'" ('.implode(' -> ',$stack).
@@ -588,8 +594,8 @@ final class Container implements \base\Container {
             );
         }
         $instance=$ref->newInstance();
-        $this->buildSet($name,$instance);
-        $this->registerSingletons($name,$instance);
+        $this->buildSet($name,$instance,$key);
+        $this->registerSingletons($name,$instance,$key);
         return $instance;
     }
 
@@ -753,8 +759,12 @@ final class Container implements \base\Container {
      */
     private function registerInstance(string $name,object $object): void {
         $real=$this->resolve($name);
-        $this->journalOld('container',$real);
-        $this->journalOld('resolved_container',$real);
+        // 没有活动根构建时无需执行流键
+        if($this->build_journals!==array()) {
+            $key=ExecutionFlow::key();
+            $this->journalOld('container',$real,$key);
+            $this->journalOld('resolved_container',$real,$key);
+        }
         $this->container[$real]=$object;
         unset($this->resolved_container[$real]);
     }
@@ -946,12 +956,13 @@ final class Container implements \base\Container {
      * @access private
      * @param string $real_class 真实类名
      * @param object $instance 实例
+     * @param string $key 执行流标识
      * @return void
      */
-    private function registerSingletons(string $real_class,object $instance): void {
+    private function registerSingletons(string $real_class,object $instance,string $key): void {
         foreach($this->singleton_container as $abstract=>$concrete) {
             if($concrete===$real_class)
-                $this->buildSet($abstract,$instance);
+                $this->buildSet($abstract,$instance,$key);
         }
     }
 
@@ -976,8 +987,8 @@ final class Container implements \base\Container {
      * @throws Exception|ReflectionException
      */
     public function make(string $name): object {
-        return $this->runRootBuild(function(array &$flags) use($name): object {
-            return $this->makeInternal($name,false,$flags);
+        return $this->runRootBuild(function(array &$flags,string $key) use($name): object {
+            return $this->makeInternal($name,false,$flags,$key);
         });
     }
 
@@ -1001,8 +1012,8 @@ final class Container implements \base\Container {
      * @throws Exception
      */
     public function fresh(string $name): object {
-        return $this->runRootBuild(function(array &$flags) use($name): object {
-            return $this->makeInternal($name,true,$flags);
+        return $this->runRootBuild(function(array &$flags,string $key) use($name): object {
+            return $this->makeInternal($name,true,$flags,$key);
         });
     }
 
@@ -1013,13 +1024,13 @@ final class Container implements \base\Container {
      * - `$build` 接收构建栈引用, 返回值原样返回
      *
      * @access private
-     * @param callable(array<int,mixed>&):object $build 构建回调
+     * @param callable(array<int,mixed>&,string):object $build 构建回调(构建栈引用与执行流标识)
      * @return object
      * @throws \Throwable
      */
     private function runRootBuild(callable $build): object {
         $key=ExecutionFlow::key();
-        $flags=&$this->currentBuildStack();
+        $flags=&$this->currentBuildStack($key);
         $is_root=$flags===array();
         if($is_root)
             $this->build_journals[$key]=array(
@@ -1028,12 +1039,12 @@ final class Container implements \base\Container {
                 'factory_singleton_class'=>array()
             );
         try {
-            $object=$build($flags);
+            $object=$build($flags,$key);
             if($is_root)
-                $this->autowire->flushDeferred();
+                $this->autowire->flushDeferred($key);
             return $object;
         } catch(\Throwable $e) {
-            $this->rollbackRootBuild();
+            $this->rollbackRootBuild($key);
             throw $e;
         } finally {
             if($is_root) {
@@ -1041,7 +1052,7 @@ final class Container implements \base\Container {
                 unset($this->build_journals[$key]);
             }
             if($is_root)
-                $this->flushMetadataIfRoot();
+                $this->flushMetadataIfRoot($key);
         }
     }
 
@@ -1052,24 +1063,24 @@ final class Container implements \base\Container {
      *
      * @access private
      * @param string $table 表名(container / resolved_container / factory_singleton_class)
-     * @param string $key 实例登记键
+     * @param string $name 实例登记键
+     * @param string $flow 执行流标识
      * @return void
      */
-    private function journalOld(string $table,string $key): void {
-        $flow=ExecutionFlow::key();
+    private function journalOld(string $table,string $name,string $flow): void {
         if(!isset($this->build_journals[$flow]))
             return;
         $journal=&$this->build_journals[$flow];
-        if(array_key_exists($key,$journal[$table]))
+        if(array_key_exists($name,$journal[$table]))
             return;
         $current=match($table) {
             'container'=>$this->container,
             'resolved_container'=>$this->resolved_container,
             'factory_singleton_class'=>$this->factory_singleton_class
         };
-        $journal[$table][$key]=array(
-            'exists'=>array_key_exists($key,$current),
-            'value'=>$current[$key]??null
+        $journal[$table][$name]=array(
+            'exists'=>array_key_exists($name,$current),
+            'value'=>$current[$name]??null
         );
     }
 
@@ -1079,11 +1090,12 @@ final class Container implements \base\Container {
      * @access private
      * @param string $name 名称
      * @param object $object 实例
+     * @param string $flow 执行流标识
      * @return void
      */
-    private function buildSet(string $name,object $object): void {
-        $this->journalOld('container',$name);
-        $this->journalOld('resolved_container',$name);
+    private function buildSet(string $name,object $object,string $flow): void {
+        $this->journalOld('container',$name,$flow);
+        $this->journalOld('resolved_container',$name,$flow);
         $this->container[$name]=$object;
         $this->resolved_container[$name]=true;
     }
@@ -1095,10 +1107,10 @@ final class Container implements \base\Container {
      * - 同时清空本执行流的延迟注入任务
      *
      * @access private
+     * @param string $flow 执行流标识
      * @return void
      */
-    private function rollbackRootBuild(): void {
-        $flow=ExecutionFlow::key();
+    private function rollbackRootBuild(string $flow): void {
         $journal=$this->build_journals[$flow]??null;
         if($journal!==null) {
             foreach(array('container','resolved_container','factory_singleton_class') as $table) {
@@ -1110,27 +1122,29 @@ final class Container implements \base\Container {
                 }
             }
         }
-        $this->autowire->clearDeferred();
+        $this->autowire->clearDeferred($flow);
     }
 
     /**
      * 当前执行流的构建栈(副本)
      *
      * @access private
+     * @param string $key 执行流标识
      * @return array<int,string>
      */
-    private function buildStack(): array {
-        return $this->build_stacks[ExecutionFlow::key()]??array();
+    private function buildStack(string $key): array {
+        return $this->build_stacks[$key]??array();
     }
 
     /**
      * 当前执行流的构建栈(引用)
      *
      * @access private
+     * @param string|null $key 执行流标识(null = 当前执行流)
      * @return array<int,string>
      */
-    private function &currentBuildStack(): array {
-        $key=ExecutionFlow::key();
+    private function &currentBuildStack(?string $key=null): array {
+        $key??=ExecutionFlow::key();
         if(!array_key_exists($key,$this->build_stacks))
             $this->build_stacks[$key]=array();
         return $this->build_stacks[$key];
@@ -1148,10 +1162,11 @@ final class Container implements \base\Container {
      * @access private
      * @param string $name 已解析的名称
      * @param array<mixed> $flags 构建栈(引用传递)
+     * @param string $key 执行流标识
      * @return object
      * @throws Exception|CircularDependencyException
      */
-    private function makeFromFactory(string $name,array &$flags): object {
+    private function makeFromFactory(string $name,array &$flags,string $key): object {
         $factory=$this->factory_container[$name];
         $cached=isset($this->factory_cached[$name]);
         $singleton=isset($this->factory_singleton[$name]);
@@ -1170,13 +1185,13 @@ final class Container implements \base\Container {
                 array_pop($flags);
         }
         if($cached) {
-            $this->buildSet($name,$object);
+            $this->buildSet($name,$object,$key);
             // bind/singleton 闭包同样要让已配置的“抽象名 → 实现类”单例映射指向该实例
-            $this->registerSingletons($object::class,$object);
+            $this->registerSingletons($object::class,$object,$key);
             if($singleton) {
                 // 单例闭包：抽象名与返回对象的实际实现类名指向同一实例
-                $this->buildSet($object::class,$object);
-                $this->journalOld('factory_singleton_class',$name);
+                $this->buildSet($object::class,$object,$key);
+                $this->journalOld('factory_singleton_class',$name,$key);
                 $this->factory_singleton_class[$name]=$object::class;
             }
         }
@@ -1192,11 +1207,12 @@ final class Container implements \base\Container {
      * @param string $name 对象名(类名 / 接口名 / 别名)
      * @param bool $is_force 是否强制新建
      * @param array<mixed> $flags 构建标识(引用传递)
+     * @param string|null $key 执行流标识(null = 当前执行流)
      * @return object
      * @throws Exception
      */
-    private function makeInternal(string $name,bool $is_force,array &$flags): object {
-        $key=ExecutionFlow::key();
+    private function makeInternal(string $name,bool $is_force,array &$flags,?string $key=null): object {
+        $key??=ExecutionFlow::key();
         $had_stack=array_key_exists($key,$this->build_stacks);
         if($had_stack)
             $previous_stack=&$this->build_stacks[$key];
@@ -1216,19 +1232,19 @@ final class Container implements \base\Container {
                         0,
                         array('class'=>$name,'build_stack'=>$flags)
                     );
-                return $bound??$this->createBare($name);
+                return $bound??$this->createBare($name,$key);
             }
             // 闭包工厂: bind() / singleton() 缓存, factory() 瞬态
             if(isset($this->factory_container[$name]))
-                return $this->makeFromFactory($name,$flags);
+                return $this->makeFromFactory($name,$flags,$key);
             // 判断是否为接口
             if(interface_exists($name)) {
                 // 寻找一个可实例化的子类
                 $real_class=$this->classes->getFirstInstantiableClass(array($name));
                 if($real_class===null)
                     throw new ClassUnavailableException('Class "'.$name.'" is not instantiable.');
-                $object=$this->makeInternal($real_class,$is_force,$flags);
-                $this->refreshAbstractRegistration($name,$object,$bound,$is_force);
+                $object=$this->makeInternal($real_class,$is_force,$flags,$key);
+                $this->refreshAbstractRegistration($name,$object,$bound,$is_force,$key);
                 return $object;
             }
             // 判断类或接口是否存在
@@ -1247,8 +1263,8 @@ final class Container implements \base\Container {
                 // 抽象名只是"查找入口", 不能留在构建栈里: 否则同一抽象类型的第二个属性会误判为循环
                 array_pop($flags);
                 $pushed=false;
-                $object=$this->makeInternal($real_class,$is_force,$flags);
-                $this->refreshAbstractRegistration($name,$object,$bound,$is_force);
+                $object=$this->makeInternal($real_class,$is_force,$flags,$key);
+                $this->refreshAbstractRegistration($name,$object,$bound,$is_force,$key);
                 return $object;
             }
             $constructor=$ref->getConstructor();
@@ -1263,9 +1279,9 @@ final class Container implements \base\Container {
             // 自动注入属性
             $this->autowire->autowire($object,$flags);
             // 将对象添加到容器中(并处理单例绑定的抽象名)
-            $this->buildSet($name,$object);
-            $this->registerSingletons($name,$object);
-            $this->refreshSelfRegistration($name,$object,$is_force);
+            $this->buildSet($name,$object,$key);
+            $this->registerSingletons($name,$object,$key);
+            $this->refreshSelfRegistration($name,$object,$is_force,$key);
             return $object;
         } finally {
             // 正常路径在 finally 弹出; 抽象类分支已提前弹出, 这里避免重复
@@ -1304,6 +1320,7 @@ final class Container implements \base\Container {
      */
     public function build(string $__name,...$args): object {
         return $this->runRootBuild(function(array &$flags) use($__name,$args): object {
+            // 本路径不写实例登记, 不需要执行流键
             // 获取真实类名
             $name=$this->resolve($__name);
             if(isset($this->factory_container[$name]))
@@ -1363,7 +1380,8 @@ final class Container implements \base\Container {
      */
     public function exec_class_function(object|string $object,string $method,array $args=array()): mixed {
         // 根构建外的装配没有统一收尾点, 成功后刷新 / 失败时丢弃延迟注入任务
-        $in_root=array_key_exists(ExecutionFlow::key(),$this->build_stacks);
+        $key=ExecutionFlow::key();
+        $in_root=array_key_exists($key,$this->build_stacks);
         try {
             // 判断是否为类名
             if(is_string($object)) {
@@ -1373,14 +1391,14 @@ final class Container implements \base\Container {
             // 参数合并与调用交给参数解析器
             $result=$this->arguments->call($object,$method,$args);
             if(!$in_root)
-                $this->autowire->flushDeferred();
+                $this->autowire->flushDeferred($key);
             return $result;
         } catch(\Throwable $e) {
             if(!$in_root)
-                $this->autowire->clearDeferred();
+                $this->autowire->clearDeferred($key);
             throw $e;
         } finally {
-            $this->flushMetadataIfRoot();
+            $this->flushMetadataIfRoot($key);
         }
     }
 
@@ -1397,7 +1415,8 @@ final class Container implements \base\Container {
      */
     public function exec_function(string|array|callable $function,array $args=array()): mixed {
         // 根构建外的装配没有统一收尾点, 成功后刷新 / 失败时丢弃延迟注入任务
-        $in_root=array_key_exists(ExecutionFlow::key(),$this->build_stacks);
+        $key=ExecutionFlow::key();
+        $in_root=array_key_exists($key,$this->build_stacks);
         try {
             if(is_array($function)) {
                 // 类方法调用
@@ -1407,14 +1426,14 @@ final class Container implements \base\Container {
             // 参数合并与调用交给参数解析器
             $result=$this->arguments->callFunction($function,$args);
             if(!$in_root)
-                $this->autowire->flushDeferred();
+                $this->autowire->flushDeferred($key);
             return $result;
         } catch(\Throwable $e) {
             if(!$in_root)
-                $this->autowire->clearDeferred();
+                $this->autowire->clearDeferred($key);
             throw $e;
         } finally {
-            $this->flushMetadataIfRoot();
+            $this->flushMetadataIfRoot($key);
         }
     }
 

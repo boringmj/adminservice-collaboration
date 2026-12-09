@@ -235,6 +235,28 @@ class ViewCacheTest extends TestCase {
     }
 
     /**
+     * 测试魔术属性下编译产物与解释器输出一致
+     *
+     * @return void
+     */
+    public function testCompiledMatchesInterpretedForMagicProperties(): void {
+        file_put_contents($this->template,'{{user.name}}|{{magic.foo}}');
+        $data=array(
+            'user'=>(object)array('name'=>'Ada'),
+            'magic'=>new class {
+                public function __get(string $name): mixed {
+                    return 'magic-'.$name;
+                }
+            }
+        );
+        $compiler=new PhpCompiler();
+        $expected=$compiler->compile(new FileSource($this->template))->render($data);
+        $actual=(new FileCache($this->config('always')))->load(new FileSource($this->template),$compiler)->render($data);
+        $this->assertSame($expected,$actual);
+        $this->assertSame('Ada|magic-foo',$actual);
+    }
+
+    /**
      * 测试构建命令会刷新已变化模板
      *
      * - `auto` + 非 debug 时读取路径零探测, 但 build() 必须重新编译

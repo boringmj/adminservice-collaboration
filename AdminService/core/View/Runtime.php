@@ -14,6 +14,8 @@ use function is_object;
 use function is_scalar;
 use function json_encode;
 use function json_last_error_msg;
+use function method_exists;
+use function property_exists;
 
 /**
  * 模板运行时助手
@@ -23,7 +25,7 @@ use function json_last_error_msg;
  *
  * @access public
  * @package AdminService\View
- * @version 1.1.0
+ * @version 1.2.0
  */
 final class Runtime {
 
@@ -39,6 +41,7 @@ final class Runtime {
      * 按路径读取数据
      *
      * - 数组与对象都支持; 键不存在或值为 null 时返回 null
+     * - 对象支持真实属性与仅定义 `__get()` 的魔术属性; 定义 `__isset()` 时以它为准
      * - `$scope` 为当前循环变量的覆盖层, 首段命中时从循环值继续解析
      *
      * @access public
@@ -75,7 +78,11 @@ final class Runtime {
             }
             if(is_object($value)) {
                 $name=(string)$key;
-                if(!isset($value->$name))
+                // 未通过 isset 时按真实属性读取(null 与未初始化一律交给 PHP 规则);
+                // 只有仅定义 __get 的对象才按魔术属性读取, 定义 __isset 的对象以 __isset 为准
+                if(!isset($value->$name)
+                    &&!property_exists($value,$name)
+                    &&!(method_exists($value,'__get')&&!method_exists($value,'__isset')))
                     return null;
                 $value=$value->$name;
                 continue;

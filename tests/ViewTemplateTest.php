@@ -174,6 +174,64 @@ class ViewTemplateTest extends TestCase {
     }
 
     /**
+     * 测试对象属性与魔术属性读取
+     *
+     * @return void
+     */
+    public function testObjectPropertiesAndMagicGetter(): void {
+        $data=array(
+            'user'=>(object)array('name'=>'Ada'),
+            'magic'=>new class {
+                public function __get(string $name): mixed {
+                    return 'magic-'.$name;
+                }
+            },
+            'guarded'=>new class {
+                public function __isset(string $name): bool {
+                    return false;
+                }
+
+                public function __get(string $name): mixed {
+                    return 'hidden';
+                }
+            },
+            'empty'=>(object)array('value'=>null)
+        );
+        $this->assertSame('Ada|magic-foo||',$this->render(
+            '{{user.name}}|{{magic.foo}}|{{guarded.foo}}|{{empty.value}}',
+            $data
+        ));
+    }
+
+    /**
+     * 测试魔术属性读取异常向上抛出
+     *
+     * @return void
+     */
+    public function testMagicGetterExceptionPropagates(): void {
+        $data=array('boom'=>new class {
+            public function __get(string $name): mixed {
+                throw new \RuntimeException('boom');
+            }
+        });
+        $this->expectException(\RuntimeException::class);
+        $this->render('{{boom.value}}',$data);
+    }
+
+    /**
+     * 测试未初始化属性按 PHP 规则抛错
+     *
+     * @return void
+     */
+    public function testUninitializedPropertyThrows(): void {
+        $data=array('user'=>new class {
+            public string $name;
+        });
+        $this->expectException(\Error::class);
+        $this->render('{{user.name}}',$data);
+    }
+
+    /**
      * 测试数组按 PHP 真值参与条件
      *
      * @return void

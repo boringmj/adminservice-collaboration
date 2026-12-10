@@ -9,7 +9,10 @@ use base\Attribute\AutowireMethod;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
 use base\Attribute\Config as ConfigAttribute;
+use base\Attribute\Source as SourceAttribute;
 use base\ConfigInterface;
+use base\RequestDtoInterface;
+use BackedEnum;
 use Closure;
 use ReflectionClass;
 use ReflectionFunctionAbstract;
@@ -17,16 +20,19 @@ use ReflectionMethod;
 use ReflectionParameter;
 use ReflectionProperty;
 
+use function array_key_exists;
 use function array_map;
 use function array_unique;
 use function array_values;
 use function class_exists;
+use function enum_exists;
 use function explode;
 use function interface_exists;
 use function is_array;
 use function is_object;
 use function is_resource;
 use function is_string;
+use function is_subclass_of;
 use function ltrim;
 use function sha1_file;
 use function str_replace;
@@ -48,7 +54,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=3;
+    private const VERSION=4;
 
     /**
      * 反射缓存
@@ -100,6 +106,7 @@ final class ContainerMetadata {
      *     properties:array<array{name:string,declaring:string}>,
      *     setters:array<string>,
      *     methods:array<string>,
+     *     source:int|null,
      *     params:array<string,array<array<string,mixed>>>
      * }>
      */
@@ -176,6 +183,73 @@ final class ContainerMetadata {
             $this->dirty=true;
         }
         return $this->classes[$class]['params'][$name];
+    }
+
+    /**
+     * 获取类声明的请求数据区位掩码
+     *
+     * @access public
+     * @param class-string $class 类名
+     * @return int|null 位掩码(null = 未声明)
+     */
+    public function sourceMask(string $class): ?int {
+        $entry=$this->entry($class);
+        return $entry['source']??null;
+    }
+
+    /**
+     * 获取构造参数描述符
+     *
+     * - 无构造函数时返回空数组
+     * - 结果与类元数据一起落盘, 并随源文件指纹失效
+     *
+     * @access public
+     * @param class-string $class 类名
+     * @return array<array<string,mixed>>
+     * @throws Exception 请求 DTO 存在不受支持的参数类型
+     */
+    public function constructorParams(string $class): array {
+        $reflection=$this->reflections->getClass($class);
+        $name=$reflection->getName();
+        $this->entry($name);
+        if(!isset($this->classes[$name]['params']['__construct'])
+            ||!is_array($this->classes[$name]['params']['__construct'])) {
+            $constructor=$reflection->getConstructor();
+            $this->classes[$name]['params']['__construct']=$constructor===null
+                ?array()
+                :$this->buildParams($constructor);
+            $this->dirty=true;
+        }
+        $params=$this->classes[$name]['params']['__construct'];
+        if(is_subclass_of($name,RequestDtoInterface::class))
+            $this->assertDtoConstructorParams($name,$params);
+        return $params;
+    }
+
+    /**
+     * 校验请求 DTO 构造参数类型
+     *
+     * - 只接受具体枚举类; `BackedEnum` / `UnitEnum` / `Enum` 接口与无 backing 枚举直接拒绝
+     *
+     * @access private
+     * @param class-string $class DTO 类名
+     * @param array<array<string,mixed>> $params 构造参数描述符
+     * @return void
+     * @throws Exception 存在不受支持的类型声明
+     */
+    private function assertDtoConstructorParams(string $class,array $params): void {
+        foreach($params as $meta) {
+            foreach((array)($meta['types']??array()) as $type) {
+                if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
+                    continue;
+                if($type==='BackedEnum'||$type==='UnitEnum'||$type==='Enum'
+                    ||(enum_exists($type)&&!is_subclass_of($type,BackedEnum::class)))
+                    throw new Exception(
+                        'Request DTO "'.$class.'" parameter "'.(string)($meta['name']??'').
+                        '" must use a concrete BackedEnum, "'.$type.'" is not supported.'
+                    );
+            }
+        }
     }
 
     /**
@@ -386,7 +460,9 @@ final class ContainerMetadata {
             ||!is_array($entry['properties'])
             ||!is_array($entry['setters'])
             ||!is_array($entry['methods'])
-            ||!is_array($entry['params']))
+            ||!is_array($entry['params'])
+            ||!array_key_exists('source',$entry)
+            ||($entry['source']!==null&&!is_int($entry['source'])))
             return false;
         foreach($entry['properties'] as $property)
             if(!is_array($property)
@@ -408,6 +484,7 @@ final class ContainerMetadata {
      *     properties:array<array{name:string,declaring:string}>,
      *     setters:array<string>,
      *     methods:array<string>,
+     *     source:int|null,
      *     params:array<string,array<array<string,mixed>>>
      * }
      */
@@ -443,8 +520,23 @@ final class ContainerMetadata {
             'properties'=>$properties,
             'setters'=>$setters,
             'methods'=>$methods,
+            'source'=>$this->sourceMeta($reflection),
             'params'=>array()
         );
+    }
+
+    /**
+     * 构建请求数据区位掩码元数据
+     *
+     * @access private
+     * @param ReflectionClass<object> $reflection 类反射
+     * @return int|null 位掩码(null = 未声明)
+     */
+    private function sourceMeta(ReflectionClass $reflection): ?int {
+        $attributes=$reflection->getAttributes(SourceAttribute::class);
+        if($attributes===array())
+            return null;
+        return $attributes[0]->newInstance()->getMask();
     }
 
     /**

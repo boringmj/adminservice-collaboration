@@ -1,0 +1,138 @@
+<?php
+
+namespace Tests\Fixtures;
+
+/**
+ * 请求 DTO 控制器
+ *
+ * - 不继承控制器基类, 用例直接构造后经容器执行
+ */
+final class DtoController {
+
+    /**
+     * 基础 DTO
+     *
+     * @access public
+     * @param QueryFilterDto $filter 过滤条件
+     * @return array<string,mixed>
+     */
+    public function filter(QueryFilterDto $filter): array {
+        return array(
+            'page'=>$filter->page,
+            'size'=>$filter->size,
+            'keyword'=>$filter->keyword,
+            'email'=>$filter->email
+        );
+    }
+
+    /**
+     * 路由占位符字段
+     *
+     * @access public
+     * @param RouteIdDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function routeId(RouteIdDto $dto): array {
+        return array('id'=>$dto->id,'keyword'=>$dto->keyword);
+    }
+
+    /**
+     * 限定数据区
+     *
+     * @access public
+     * @param SourceRestrictedDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function restricted(SourceRestrictedDto $dto): array {
+        return array('page'=>$dto->page);
+    }
+
+    /**
+     * 枚举字段
+     *
+     * @access public
+     * @param EnumDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function enums(EnumDto $dto): array {
+        return array('status'=>$dto->status->value,'priority'=>$dto->priority->value);
+    }
+
+    /**
+     * 规则校验
+     *
+     * @access public
+     * @param LoginDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function login(LoginDto $dto): array {
+        return array('username'=>$dto->username,'password'=>$dto->password);
+    }
+
+    /**
+     * 必填字段
+     *
+     * @access public
+     * @param RequiredDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function required(RequiredDto $dto): array {
+        return array('name'=>$dto->name);
+    }
+
+    /**
+     * 无 backing 枚举
+     *
+     * @access public
+     * @param UnitEnumDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function unitEnum(UnitEnumDto $dto): array {
+        return array('status'=>$dto->status->name);
+    }
+
+    /**
+     * 可空枚举
+     *
+     * @access public
+     * @param NullableEnumDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nullableEnum(NullableEnumDto $dto): array {
+        return array('status'=>$dto->status?->value);
+    }
+
+    /**
+     * 枚举联合类型
+     *
+     * @access public
+     * @param UnionEnumDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function unionEnum(UnionEnumDto $dto): array {
+        return array('status'=>$dto->status instanceof OrderStatus?$dto->status->value:$dto->status);
+    }
+
+    /**
+     * 继承构造函数的 self 参数
+     *
+     * @access public
+     * @param ChildRefDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function inheritedRef(ChildRefDto $dto): array {
+        return array('ref'=>$dto->ref);
+    }
+
+    /**
+     * 枚举接口类型
+     *
+     * @access public
+     * @param BackedEnumInterfaceDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function backedEnumInterface(BackedEnumInterfaceDto $dto): array {
+        return array('status'=>$dto->status);
+    }
+
+}

@@ -1,0 +1,501 @@
+<?php
+
+namespace Tests;
+
+use PHPUnit\Framework\TestCase;
+
+use AdminService\Config\Repository;
+use AdminService\Container;
+use AdminService\Error;
+use AdminService\Exception;
+use AdminService\Http\ValidationException;
+use AdminService\HttpRequest;
+use base\ConfigInterface;
+use base\Request;
+use Tests\Fixtures\BaseRefDto;
+use Tests\Fixtures\DtoController;
+use Tests\Fixtures\LogStub;
+use Tests\Fixtures\OrderStatus;
+use Tests\Fixtures\Priority;
+
+use function file_get_contents;
+use function ini_set;
+use function is_file;
+use function json_decode;
+use function sys_get_temp_dir;
+use function tempnam;
+use function unlink;
+
+/**
+ * 请求 DTO 装配测试
+ */
+class RequestDtoTest extends TestCase {
+
+    /**
+     * 每个用例前复位配置
+     *
+     * @access protected
+     * @return void
+     */
+    protected function setUp(): void {
+        load_test_config();
+    }
+
+    /**
+     * 测试: 从查询串装配并按类型转换
+     *
+     * @access public
+     * @return void
+     */
+    public function testHydratesFromQueryWithCasting(): void {
+        $container=$this->container(array(
+            'query'=>array('page'=>'2','size'=>'5','keyword'=>'abc')
+        ));
+        $result=$this->exec($container,'filter');
+        $this->assertSame(2,$result['page']);
+        $this->assertSame(5,$result['size']);
+        $this->assertSame('abc',$result['keyword']);
+        $this->assertNull($result['email']);
+    }
+
+    /**
+     * 测试: 缺键使用构造函数默认值
+     *
+     * @access public
+     * @return void
+     */
+    public function testMissingKeysUseDefaults(): void {
+        $container=$this->container();
+        $result=$this->exec($container,'filter');
+        $this->assertSame(1,$result['page']);
+        $this->assertSame(10,$result['size']);
+        $this->assertSame('',$result['keyword']);
+        $this->assertNull($result['email']);
+    }
+
+    /**
+     * 测试: 属性区(路由占位符)优先于输入区
+     *
+     * @access public
+     * @return void
+     */
+    public function testAttributeValuesWinOverInput(): void {
+        $request=new HttpRequest(array(
+            'query'=>array('id'=>'3','keyword'=>'kw'),
+            'server'=>array()
+        ));
+        $request->setAttribute('id','7');
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $result=$this->exec($container,'routeId');
+        $this->assertSame(7,$result['id']);
+        $this->assertSame('kw',$result['keyword']);
+    }
+
+    /**
+     * 测试: 声明数据区后只读该区
+     *
+     * @access public
+     * @return void
+     */
+    public function testSourceMaskRestrictsRegions(): void {
+        $request=new HttpRequest(array(
+            'query'=>array('page'=>'2'),
+            'post'=>array('page'=>'9'),
+            'server'=>array()
+        ));
+        $request->setAttribute('page','5');
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $this->assertSame(2,$this->exec($container,'restricted')['page']);
+
+        $request=new HttpRequest(array(
+            'post'=>array('page'=>'9'),
+            'server'=>array()
+        ));
+        $request->setAttribute('page','5');
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $this->assertSame(1,$this->exec($container,'restricted')['page']);
+    }
+
+    /**
+     * 测试: 类型不符产生字段错误
+     *
+     * @access public
+     * @return void
+     */
+    public function testInvalidScalarProducesFieldError(): void {
+        $container=$this->container(array('query'=>array('page'=>'abc')));
+        try {
+            $this->exec($container,'filter');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertSame(422,$e->statusCode());
+            $this->assertArrayHasKey('page',$e->errors());
+            $this->assertStringContainsString('类型无效',$e->errors()['page'][0]);
+        }
+    }
+
+    /**
+     * 测试: 无默认值且不可空的字段缺失时报错
+     *
+     * @access public
+     * @return void
+     */
+    public function testMissingRequiredParameterProducesError(): void {
+        $container=$this->container();
+        try {
+            $this->exec($container,'required');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('name',$e->errors());
+            $this->assertSame('字段 "name" 不能为空',$e->errors()['name'][0]);
+            // 已记为缺失的字段不再重复执行 required 规则
+            $this->assertCount(1,$e->errors()['name']);
+        }
+    }
+
+    /**
+     * 测试: 复用规则校验并收集全部字段错误
+     *
+     * @access public
+     * @return void
+     */
+    public function testValidationRulesCollectFieldErrors(): void {
+        $container=$this->container(array(
+            'query'=>array('username'=>'ab','password'=>'123')
+        ));
+        try {
+            $this->exec($container,'login');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('username',$e->errors());
+            $this->assertArrayHasKey('password',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: 校验通过后正常装配
+     *
+     * @access public
+     * @return void
+     */
+    public function testValidationPasses(): void {
+        $container=$this->container(array(
+            'query'=>array('username'=>'alice','password'=>'secret1')
+        ));
+        $result=$this->exec($container,'login');
+        $this->assertSame('alice',$result['username']);
+        $this->assertSame('secret1',$result['password']);
+    }
+
+    /**
+     * 测试: 字符串 backing 枚举按值转换
+     *
+     * @access public
+     * @return void
+     */
+    public function testStringBackedEnum(): void {
+        $container=$this->container(array('query'=>array('status'=>'closed','priority'=>'2')));
+        $result=$this->exec($container,'enums');
+        $this->assertSame(OrderStatus::Closed->value,$result['status']);
+        $this->assertSame(Priority::High->value,$result['priority']);
+    }
+
+    /**
+     * 测试: 枚举缺键使用默认值
+     *
+     * @access public
+     * @return void
+     */
+    public function testEnumDefaults(): void {
+        $container=$this->container();
+        $result=$this->exec($container,'enums');
+        $this->assertSame(OrderStatus::Open->value,$result['status']);
+        $this->assertSame(Priority::Low->value,$result['priority']);
+    }
+
+    /**
+     * 测试: 非法枚举值产生字段错误
+     *
+     * @access public
+     * @return void
+     */
+    public function testInvalidEnumValueProducesError(): void {
+        $container=$this->container(array('query'=>array('status'=>'nope')));
+        try {
+            $this->exec($container,'enums');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('status',$e->errors());
+            $this->assertStringContainsString('open, closed',$e->errors()['status'][0]);
+        }
+
+        $container=$this->container(array('query'=>array('priority'=>'2.5')));
+        try {
+            $this->exec($container,'enums');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('priority',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: 无 backing 枚举在装配期被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testUnitEnumIsRejected(): void {
+        $container=$this->container(array('query'=>array('status'=>'A')));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('concrete BackedEnum');
+        $this->exec($container,'unitEnum');
+    }
+
+    /**
+     * 测试: 可空枚举接受显式 null
+     *
+     * @access public
+     * @return void
+     */
+    public function testNullableEnumAcceptsExplicitNull(): void {
+        $container=$this->container(array('query'=>array('status'=>null)));
+        $result=$this->exec($container,'nullableEnum');
+        $this->assertNull($result['status']);
+    }
+
+    /**
+     * 测试: 枚举联合类型在枚举转换失败时回落到标量
+     *
+     * @access public
+     * @return void
+     */
+    public function testEnumUnionFallsBackToScalar(): void {
+        $container=$this->container(array('query'=>array('status'=>'5')));
+        $this->assertSame(5,$this->exec($container,'unionEnum')['status']);
+
+        $container=$this->container(array('query'=>array('status'=>'open')));
+        $this->assertSame('open',$this->exec($container,'unionEnum')['status']);
+    }
+
+    /**
+     * 测试: 继承构造函数的 self 参数按声明类解析
+     *
+     * @access public
+     * @return void
+     */
+    public function testInheritedConstructorSelfUsesDeclaringClass(): void {
+        $base=new BaseRefDto();
+        $container=$this->container(array('query'=>array('ref'=>$base)));
+        $result=$this->exec($container,'inheritedRef');
+        $this->assertSame($base,$result['ref']);
+    }
+
+    /**
+     * 测试: 枚举接口类型在装配期被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testBackedEnumInterfaceIsRejected(): void {
+        $container=$this->container(array('query'=>array('status'=>'open')));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('concrete BackedEnum');
+        $this->exec($container,'backedEnumInterface');
+    }
+
+    /**
+     * 测试: 没有活动请求时拒绝装配
+     *
+     * @access public
+     * @return void
+     */
+    public function testRequiresActiveRequest(): void {
+        $container=new Container();
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('requires an active request');
+        $this->exec($container,'filter');
+    }
+
+    /**
+     * 测试: JSON 错误正文包含字段错误
+     *
+     * @access public
+     * @return void
+     */
+    public function testJsonErrorBodyContainsFieldErrors(): void {
+        $container=new Container();
+        $container->instance(ConfigInterface::class,new Repository(array('app'=>array('debug'=>false))));
+        $container->instance(Request::class,new HttpRequest(array(
+            'headers'=>array('Accept'=>'application/json'),
+            'server'=>array()
+        )));
+        $response=Error::httpResponseFor(
+            new ValidationException('page: 类型无效',array('page'=>array('类型无效'))),
+            $container
+        );
+        $this->assertIsArray($response);
+        $this->assertSame(422,$response['status']);
+        $this->assertSame(
+            array('error'=>array(
+                'status'=>422,
+                'message'=>'page: 类型无效',
+                'errors'=>array('page'=>array('类型无效'))
+            )),
+            json_decode($response['body'],true)
+        );
+    }
+
+    /**
+     * 测试: 纯文本正文只输出消息
+     *
+     * @access public
+     * @return void
+     */
+    public function testPlainErrorBodyUsesMessage(): void {
+        $container=new Container();
+        $container->instance(ConfigInterface::class,new Repository(array('app'=>array('debug'=>false))));
+        $response=Error::httpResponseFor(
+            new ValidationException('page: 类型无效',array('page'=>array('类型无效'))),
+            $container
+        );
+        $this->assertIsArray($response);
+        $this->assertSame('text/plain',$response['content_type']);
+        $this->assertSame('page: 类型无效',$response['body']);
+    }
+
+    /**
+     * 测试: 校验异常的全部字段错误写入日志
+     *
+     * @access public
+     * @return void
+     */
+    public function testValidationErrorsAreLogged(): void {
+        $log=new class extends LogStub {
+
+            /**
+             * 日志上下文
+             * @var array<int,array<string,mixed>>
+             */
+            public array $contexts=array();
+
+            /**
+             * 日志消息
+             * @var array<int,string>
+             */
+            public array $messages=array();
+
+            /**
+             * 警告级别
+             * @param string $message 内容
+             * @param array<string,mixed> $vars 变量
+             * @return void
+             */
+            public function warning(string $message,array $vars=array()): void {
+                $this->messages[]=$message;
+                $this->contexts[]=$vars;
+            }
+
+            /**
+             * 错误级别
+             * @param string $message 内容
+             * @param array<string,mixed> $vars 变量
+             * @return void
+             */
+            public function error(string $message,array $vars=array()): void {
+                $this->messages[]=$message;
+                $this->contexts[]=$vars;
+            }
+        };
+        $container=new Container();
+        $container->instance(ConfigInterface::class,new Repository(array('app'=>array('debug'=>false))));
+        $container->instance(\base\LogInterface::class,$log);
+        Error::reset();
+        Error::setInitialized(true);
+        try {
+            $result=Error::renderRequestResponse(
+                new ValidationException('page: 类型无效',array(
+                    'page'=>array('类型无效'),
+                    'size'=>array('必须是整数')
+                )),
+                $container
+            );
+            $this->assertSame(422,$result['status']);
+            $this->assertSame('text/plain',$result['content_type']);
+            $this->assertCount(1,$log->contexts);
+            $this->assertStringContainsString('Errors: {errors}',$log->messages[0]);
+            $this->assertSame(
+                array('page'=>array('类型无效'),'size'=>array('必须是整数')),
+                $log->contexts[0]['errors']
+            );
+        } finally {
+            Error::reset();
+            Error::setInitialized(false);
+            load_test_config();
+        }
+    }
+
+    /**
+     * 测试: 回落日志展开字段错误且不抛类型错误
+     *
+     * @access public
+     * @return void
+     */
+    public function testFallbackLogExpandsFieldErrors(): void {
+        $tmp=tempnam(sys_get_temp_dir(),'dto_log_');
+        $old=ini_set('error_log',$tmp);
+        Error::reset();
+        Error::setContainer(null);
+        Error::setInitialized(false);
+        try {
+            $result=Error::renderRequestResponse(
+                new ValidationException('page: 类型无效',array(
+                    'page'=>array('类型无效'),
+                    'size'=>array('必须是整数')
+                )),
+                null
+            );
+            $this->assertSame(422,$result['status']);
+            $logged=(string)file_get_contents($tmp);
+            $this->assertStringContainsString('Errors:',$logged);
+            $this->assertStringContainsString('必须是整数',$logged);
+        } finally {
+            Error::reset();
+            Error::setContainer(null);
+            Error::setInitialized(false);
+            if($old!==false)
+                ini_set('error_log',$old);
+            if(is_file($tmp))
+                unlink($tmp);
+            load_test_config();
+        }
+    }
+
+    /**
+     * 构造带请求的容器
+     *
+     * @access private
+     * @param array<string,mixed> $sources 请求输入源
+     * @return Container
+     */
+    private function container(array $sources=array()): Container {
+        $container=new Container();
+        $container->instance(Request::class,new HttpRequest($sources+array('server'=>array())));
+        return $container;
+    }
+
+    /**
+     * 执行控制器方法
+     *
+     * @access private
+     * @param Container $container 容器
+     * @param string $method 方法名
+     * @return mixed
+     */
+    private function exec(Container $container,string $method): mixed {
+        return $container->exec_class_function(new DtoController(),$method);
+    }
+
+}

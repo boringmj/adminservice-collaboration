@@ -8,6 +8,7 @@ use base\Error as BaseError;
 use base\Container as ContainerContract;
 use base\ExecutionFlow;
 use base\HttpStatusExceptionInterface;
+use base\HttpValidationExceptionInterface;
 use base\LogInterface;
 use base\Request;
 use base\Response;
@@ -633,7 +634,7 @@ final class Error extends BaseError {
      * @access private
      * @param \Throwable $exception 异常
      * @param ContainerContract|null $container 当前容器(null = 按现有回落)
-     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>}
+     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null}
      */
     private static function exceptionRecord(\Throwable $exception,?ContainerContract $container=null): array {
         return array(
@@ -645,7 +646,8 @@ final class Error extends BaseError {
             'stack_trace'=>$exception->getTrace(),
             'is_exception'=>true,
             'status'=>self::statusFor($exception,$container),
-            'headers'=>$exception instanceof HttpException?$exception->headers():array()
+            'headers'=>$exception instanceof HttpException?$exception->headers():array(),
+            'errors'=>$exception instanceof HttpValidationExceptionInterface?$exception->errors():null
         );
     }
 
@@ -876,7 +878,7 @@ final class Error extends BaseError {
      *
      * @access private
      * @param array<int,array<string,mixed>> $errors 错误记录
-     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>}|null
+     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null}|null
      */
     private static function singleExpectedHttpError(array $errors): ?array {
         if(count($errors)!==1)
@@ -913,7 +915,7 @@ final class Error extends BaseError {
      * - 日志先于正文写出; 正文保持简短, 不附加日志失败的提示
      *
      * @access private
-     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>} $error 错误记录
+     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null} $error 错误记录
      * @param ContainerContract|null $container 当前请求容器
      * @return void
      */
@@ -972,11 +974,11 @@ final class Error extends BaseError {
     /**
      * 构造 4xx 简短响应的正文与内容类型
      *
-     * - JSON 请求返回 `{"error":{"status":...,"message":...}}`
+     * - JSON 请求返回 `{"error":{"status":...,"message":...}}`; 字段错误存在时追加 `errors`
      * - 其余请求返回纯文本; JSON 编码失败时回落纯文本
      *
      * @access private
-     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>} $error 错误记录
+     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null} $error 错误记录
      * @param ContainerContract|null $container 当前请求容器
      * @return array{status:int,content_type:string,body:string,headers:array<string,string|array<string>>}
      */
@@ -989,8 +991,12 @@ final class Error extends BaseError {
         if(!is_array($headers))
             $headers=array();
         if(self::expectsJson($container)) {
+            $payload=array('status'=>$status,'message'=>$message);
+            $field_errors=$error['errors']??null;
+            if(is_array($field_errors)&&$field_errors!==array())
+                $payload['errors']=$field_errors;
             $body=json_encode(
-                array('error'=>array('status'=>$status,'message'=>$message)),
+                array('error'=>$payload),
                 JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES
             );
             if(is_string($body))
@@ -1095,6 +1101,9 @@ final class Error extends BaseError {
                 $expected=!empty($error['is_exception'])&&$status>=400&&$status<500;
                 $errorType=$expected?'HTTP '.$status:(self::$errorTypes[$error['type']]??'Unknown');
                 $logMessage="[{$errorType}] {message} in {file} on line {line}";
+                // 字段错误挂在占位符上, 内置日志与回落日志都会展开
+                if(!empty($error['errors']))
+                    $logMessage.="\nErrors: {errors}";
                 if(!$expected&&!empty($error['stack_trace'])) {
                     $stackTrace=is_array($error['stack_trace'])
                         ? self::formatStackTraceForLog($error['stack_trace'])
@@ -1106,6 +1115,9 @@ final class Error extends BaseError {
                     'file'=>$error['file'],
                     'line'=>$error['line']
                 );
+                // 校验异常把全部字段错误一并写入日志, 正文只保留首个错误
+                if(($error['errors']??null)!==null)
+                    $context['errors']=$error['errors'];
                 $container=$provided??self::responseContainer();
                 if(!self::$initialized||$container===null)
                     self::writeFallbackLog($logMessage,$context);
@@ -1179,8 +1191,14 @@ final class Error extends BaseError {
      */
     private static function writeFallbackLog(string $logMessage,array $context): void {
         $line=$logMessage;
-        foreach($context as $key=>$value)
+        foreach($context as $key=>$value) {
+            // 与内置日志一致: 非字符串值按 JSON 展开, 避免数组触发 str_replace 类型错误
+            if(!is_string($value)) {
+                $encoded=json_encode($value,JSON_UNESCAPED_UNICODE);
+                $value=$encoded===false?'':$encoded;
+            }
             $line=str_replace('{'.$key.'}',$value,$line);
+        }
         error_log('[AdminService] '.str_replace(array("\r","\n"),' ',$line));
     }
 

@@ -7,6 +7,8 @@ use ReflectionClass;
 use ReflectionParameter;
 use base\ConfigInterface;
 use base\ExecutionFlow;
+use base\Request;
+use base\RequestDtoInterface;
 use ReflectionException;
 use AdminService\Exception;
 use AdminService\exception\CircularDependencyException;
@@ -22,6 +24,7 @@ use function interface_exists;
 use function is_array;
 use function is_object;
 use function is_string;
+use function is_subclass_of;
 
 /**
  * 容器实现
@@ -275,6 +278,23 @@ final class Container implements \base\Container {
             }
             if($first_failure!==null)
                 throw $first_failure;
+            return null;
+        });
+        // 请求 DTO 装配: 形参类型实现 `base\RequestDtoInterface` 时从当前请求数据构造, 不再走自动装配
+        $this->arguments->setDtoResolver(function(array $types): ?object {
+            foreach($types as $type) {
+                if($type===''||$type==='NULL'||$type==='mixed')
+                    continue;
+                if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
+                    continue;
+                // 类型收窄后再转字符串, 避免静态分析把 $type 当成接口实例
+                $dto_class=(string)$type;
+                $request=$this->getBoundInstance(array(Request::class));
+                if(!$request instanceof Request)
+                    throw new Exception('Request DTO "'.$dto_class.'" requires an active request.');
+                return (new RequestDtoHydrator($request,$this->arguments,$this->metadata,$this->reflections))
+                    ->hydrate($dto_class);
+            }
             return null;
         });
         // 容器自身登记: 按契约 `base\Container` 或按实现类名都能取到"当前容器"

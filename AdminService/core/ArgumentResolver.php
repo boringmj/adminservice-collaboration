@@ -65,6 +65,12 @@ final class ArgumentResolver implements ArgumentResolverInterface {
     private ?Closure $instance_resolver=null;
 
     /**
+     * 请求 DTO 装配回调(签名: array<string> $types, ReflectionParameter|null $param => ?object)
+     * @var (Closure(array<string>,ReflectionParameter|null):?object)|null
+     */
+    private ?Closure $dto_resolver=null;
+
+    /**
      * 配置取值回调(签名: string $key, mixed $default => mixed)
      * @var (Closure(string,mixed):mixed)|null
      */
@@ -111,6 +117,19 @@ final class ArgumentResolver implements ArgumentResolverInterface {
     }
 
     /**
+     * 设置请求 DTO 装配回调
+     *
+     * - 由容器回填; 形参类型实现请求 DTO 契约时优先于按类型实例解析
+     *
+     * @access public
+     * @param callable $resolver 回调(接收类型数组与形参, 返回装配后的对象或 null)
+     * @return void
+     */
+    public function setDtoResolver(callable $resolver): void {
+        $this->dto_resolver=$resolver(...);
+    }
+
+    /**
      * 设置是否允许标量参数静默转换
      *
      * @access public
@@ -134,7 +153,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
     /**
      * 整理和合并参数
      *
-     * - 合并顺序: 具名实参 → 顺位实参 → `#[Config]` 配置项(仅 `$allow_config` 为真)→ 按类型注入 → 形参默认值 → null
+     * - 合并顺序: 具名实参 → 顺位实参 → `#[Config]` 配置项(仅 `$allow_config` 为真)→ 请求 DTO 装配 → 按类型注入 → 形参默认值 → null
      * - `$allow_config` 在容器构建对象、生命周期方法、控制器/函数调用时为真;
      *   是否真正注入仍取决于形参上有没有显式 `#[Config]` —— **未标注**的控制器形参不会拿到配置值
      *
@@ -262,6 +281,14 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 $config=$meta!==null?$this->configFromMeta($meta['config'],$param):$this->configAttribute($param);
                 if($config!==null) {
                     $params_temp[]=$this->configValue($config,$types,$has_default?$default:null);
+                    continue;
+                }
+            }
+            // 请求 DTO 装配: 类型实现请求 DTO 契约时从请求数据构造
+            if($this->dto_resolver!==null) {
+                $dto=($this->dto_resolver)($types,$param);
+                if($dto!==null) {
+                    $params_temp[]=$dto;
                     continue;
                 }
             }

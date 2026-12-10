@@ -215,10 +215,13 @@ final class ContainerMetadata {
         if(!isset($this->classes[$name]['params']['__construct'])
             ||!is_array($this->classes[$name]['params']['__construct'])) {
             $constructor=$reflection->getConstructor();
-            $this->classes[$name]['params']['__construct']=$constructor===null
-                ?array()
-                :$this->buildParams($constructor);
+            $params=$constructor===null?array():$this->buildParams($constructor);
+            // 先校验再落盘, 不受支持的声明不写入缓存
+            if(is_subclass_of($name,RequestDtoInterface::class))
+                $this->assertDtoConstructorParams($name,$params);
+            $this->classes[$name]['params']['__construct']=$params;
             $this->dirty=true;
+            return $params;
         }
         $params=$this->classes[$name]['params']['__construct'];
         if(is_subclass_of($name,RequestDtoInterface::class))
@@ -352,20 +355,23 @@ final class ContainerMetadata {
             try {
                 $reflection=$this->reflections->getClass($class);
                 $this->getClass($class);
+                // DTO 类自身在此完成参数类型校验, 不受支持的声明让缓存构建失败
+                if(is_subclass_of($class,RequestDtoInterface::class))
+                    $this->constructorParams($class);
                 $constructor=$reflection->getConstructor();
                 if($constructor!==null)
-                    $this->methodParams($constructor);
+                    $this->warmDtoTypes($this->methodParams($constructor));
                 if($methods===null) {
                     foreach($reflection->getMethods() as $method)
                         if($method->isPublic())
-                            $this->methodParams($method);
+                            $this->warmDtoTypes($this->methodParams($method));
                 } else {
                     foreach(($methods[$class]??$methods[ltrim($class,'\\')]??array()) as $name=>$enabled) {
                         if(!$enabled)
                             continue;
                         $name=(string)$name;
                         if($reflection->hasMethod($name))
-                            $this->methodParams($reflection->getMethod($name));
+                            $this->warmDtoTypes($this->methodParams($reflection->getMethod($name)));
                     }
                 }
             } catch(\Throwable) {
@@ -382,6 +388,28 @@ final class ContainerMetadata {
     }
 
     /**
+     * 预热参数类型中的请求 DTO 构造元数据
+     *
+     * - 由路由方法参数发现 DTO 类型, 使不受支持的声明在构建缓存时暴露
+     *
+     * @access private
+     * @param array<array<string,mixed>> $params 参数描述符
+     * @return void
+     * @throws Exception 请求 DTO 声明不受支持
+     */
+    private function warmDtoTypes(array $params): void {
+        foreach($params as $meta) {
+            foreach((array)($meta['types']??array()) as $type) {
+                if(!is_string($type)||$type===''||$type==='NULL'||$type==='mixed'||$type==='object')
+                    continue;
+                if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
+                    continue;
+                $this->constructorParams($type);
+            }
+        }
+    }
+
+    /**
      * 加载类条目(必要时重建并落盘)
      *
      * @access private
@@ -391,6 +419,7 @@ final class ContainerMetadata {
      *     properties:array<array{name:string,declaring:string}>,
      *     setters:array<string>,
      *     methods:array<string>,
+     *     source:int|null,
      *     params:array<string,array<array<string,mixed>>>
      * }
      */

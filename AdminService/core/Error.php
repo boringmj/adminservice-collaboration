@@ -384,6 +384,11 @@ final class Error extends BaseError {
                 'file'=>(string)($error['file']??''),
                 'line'=>(string)($error['line']??'')
             );
+            // 与正常出口一致: 字段错误挂在占位符上
+            if(!empty($error['errors'])) {
+                $message.="\nErrors: {errors}";
+                $context['errors']=$error['errors'];
+            }
             if(self::$initialized&&$container!==null) {
                 try {
                     $logger=$container->get(LogInterface::class);

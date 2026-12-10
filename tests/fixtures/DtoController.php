@@ -135,4 +135,37 @@ final class DtoController {
         return array('status'=>$dto->status);
     }
 
+    /**
+     * 请求 DTO 接口类型
+     *
+     * @access public
+     * @param UserDtoInterface $dto 参数
+     * @return array<string,mixed>
+     */
+    public function interfaceDto(UserDtoInterface $dto): array {
+        return array('page'=>$dto->page);
+    }
+
+    /**
+     * 规则包含非构造字段
+     *
+     * @access public
+     * @param ConfirmPasswordDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function confirmPassword(ConfirmPasswordDto $dto): array {
+        return array('password'=>$dto->password);
+    }
+
+    /**
+     * 默认值参与校验
+     *
+     * @access public
+     * @param DefaultRuleDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function defaultRule(DefaultRuleDto $dto): array {
+        return array('page'=>$dto->page);
+    }
+
 }

@@ -11,6 +11,8 @@ use ReflectionMethod;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
+use function array_key_exists;
+use function array_keys;
 use function array_map;
 use function array_unique;
 use function array_values;
@@ -19,10 +21,12 @@ use function get_debug_type;
 use function implode;
 use function in_array;
 use function is_int;
+use function is_scalar;
 use function is_string;
 use function is_subclass_of;
 use function preg_match;
 use function trim;
+use function var_export;
 
 /**
  * 请求 DTO 装配器
@@ -120,9 +124,12 @@ final class RequestDtoHydrator {
             if($missing) {
                 if(!empty($meta['has_default'])) {
                     // 对象默认值(枚举 case / new 表达式)不在元数据中缓存, 从反射实时读取
-                    $values[]=!empty($meta['default_object'])
+                    $default=!empty($meta['default_object'])
                         ?$this->reflectionDefault($constructor,$index)
                         :$meta['default'];
+                    $values[]=$default;
+                    // 校验看到的是实际生效的默认值, 而不是缺失的 null
+                    $data[$name]=$default;
                 } elseif(!empty($meta['allows_null'])) {
                     $values[]=null;
                 } else {
@@ -137,6 +144,7 @@ final class RequestDtoHydrator {
             else
                 $errors[$name][]=$result['error'];
         }
+        $this->collectRuleData($class,$mask,$sentinel,$data);
         $this->validate($class,$data,$errors,$missing_fields);
         // 有字段错误时不构造对象, 避免产生部分初始化的 DTO
         if($errors!==array())
@@ -263,6 +271,30 @@ final class RequestDtoHydrator {
     }
 
     /**
+     * 补充规则字段的校验数据
+     *
+     * - 规则可以包含不进入构造函数的字段(如确认密码), 按同一数据区掩码读取
+     *
+     * @access private
+     * @param string $class DTO 类名
+     * @param int $mask 数据区位掩码
+     * @param object $sentinel 缺省标记
+     * @param array<string,mixed> $data 校验数据(追加)
+     * @return void
+     */
+    private function collectRuleData(string $class,int $mask,object $sentinel,array &$data): void {
+        if(!is_subclass_of($class,RequestDtoValidationInterface::class))
+            return;
+        foreach(array_keys($class::rules()) as $field) {
+            $field=(string)$field;
+            if(array_key_exists($field,$data))
+                continue;
+            $raw=$this->request->param($field,$mask,$sentinel);
+            $data[$field]=$raw===$sentinel?null:$raw;
+        }
+    }
+
+    /**
      * 执行 DTO 规则校验
      *
      * - 只校验已声明规则的字段; 校验数据取请求原值
@@ -351,8 +383,21 @@ final class RequestDtoHydrator {
         $allowed=implode(', ',array_map(static function(BackedEnum $case): string {
             return (string)$case->value;
         },$enum_class::cases()));
-        return '字段 "'.$name.'" 的值无效, '.get_debug_type($value).' 不能转换为 '.$enum_class.
+        return '字段 "'.$name.'" 的值无效, '.self::valueText($value).' 不能转换为 '.$enum_class.
             ' ('.$allowed.')';
+    }
+
+    /**
+     * 错误消息中的值描述
+     *
+     * - 标量显示原值, 其余显示类型
+     *
+     * @access private
+     * @param mixed $value 值
+     * @return string
+     */
+    private static function valueText(mixed $value): string {
+        return is_scalar($value)||$value===null?var_export($value,true):get_debug_type($value);
     }
 
 }

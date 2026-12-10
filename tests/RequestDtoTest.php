@@ -6,10 +6,12 @@ use PHPUnit\Framework\TestCase;
 
 use AdminService\Config\Repository;
 use AdminService\Container;
+use AdminService\ContainerMetadata;
 use AdminService\Error;
 use AdminService\Exception;
 use AdminService\Http\ValidationException;
 use AdminService\HttpRequest;
+use AdminService\ReflectionCache;
 use base\ConfigInterface;
 use base\Request;
 use Tests\Fixtures\BaseRefDto;
@@ -17,6 +19,7 @@ use Tests\Fixtures\DtoController;
 use Tests\Fixtures\LogStub;
 use Tests\Fixtures\OrderStatus;
 use Tests\Fixtures\Priority;
+use ReflectionMethod;
 
 use function file_get_contents;
 use function ini_set;
@@ -238,6 +241,7 @@ class RequestDtoTest extends TestCase {
             $this->fail('应当抛出校验异常');
         } catch(ValidationException $e) {
             $this->assertArrayHasKey('priority',$e->errors());
+            $this->assertStringContainsString('2.5',$e->errors()['priority'][0]);
         }
     }
 
@@ -304,6 +308,142 @@ class RequestDtoTest extends TestCase {
         $this->expectException(Exception::class);
         $this->expectExceptionMessage('concrete BackedEnum');
         $this->exec($container,'backedEnumInterface');
+    }
+
+    /**
+     * 测试: 请求 DTO 接口形参在装配期被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testInterfaceDtoIsRejected(): void {
+        $container=$this->container(array('query'=>array('page'=>'5')));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('must be a concrete class');
+        $this->exec($container,'interfaceDto');
+    }
+
+    /**
+     * 测试: 规则字段可以不出现在构造函数中
+     *
+     * @access public
+     * @return void
+     */
+    public function testRuleFieldsWithoutConstructorParameter(): void {
+        $container=$this->container(array(
+            'query'=>array('password'=>'abc','password_confirmation'=>'abc')
+        ));
+        $this->assertSame('abc',$this->exec($container,'confirmPassword')['password']);
+
+        $container=$this->container(array(
+            'query'=>array('password'=>'abc','password_confirmation'=>'xyz')
+        ));
+        try {
+            $this->exec($container,'confirmPassword');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('password_confirmation',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: 缺键时默认值参与校验
+     *
+     * @access public
+     * @return void
+     */
+    public function testDefaultValueParticipatesInValidation(): void {
+        $container=$this->container();
+        try {
+            $this->exec($container,'defaultRule');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('page',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: 缓存预热拒绝不受支持的 DTO 参数类型
+     *
+     * @access public
+     * @return void
+     */
+    public function testWarmRejectsUnsupportedDtoTypes(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $warm=$metadata->warm(array(DtoController::class),array(
+            DtoController::class=>array('unitEnum'=>true)
+        ));
+        $this->assertContains(DtoController::class,$warm['failed']);
+    }
+
+    /**
+     * 测试: 丢弃的错误同样带字段错误日志
+     *
+     * @access public
+     * @return void
+     */
+    public function testDiscardedValidationErrorsIncludeFieldErrors(): void {
+        $log=new class extends LogStub {
+
+            /**
+             * 日志上下文
+             * @var array<int,array<string,mixed>>
+             */
+            public array $contexts=array();
+
+            /**
+             * 日志消息
+             * @var array<int,string>
+             */
+            public array $messages=array();
+
+            /**
+             * 警告级别
+             * @param string $message 内容
+             * @param array<string,mixed> $vars 变量
+             * @return void
+             */
+            public function warning(string $message,array $vars=array()): void {
+                $this->messages[]=$message;
+                $this->contexts[]=$vars;
+            }
+
+            /**
+             * 错误级别
+             * @param string $message 内容
+             * @param array<string,mixed> $vars 变量
+             * @return void
+             */
+            public function error(string $message,array $vars=array()): void {
+                $this->messages[]=$message;
+                $this->contexts[]=$vars;
+            }
+        };
+        $container=new Container();
+        $container->instance(ConfigInterface::class,new Repository(array('app'=>array('debug'=>false))));
+        $container->instance(\base\LogInterface::class,$log);
+        Error::setInitialized(true);
+        try {
+            $method=new ReflectionMethod(Error::class,'logDiscardedErrors');
+            $method->setAccessible(true);
+            $method->invoke(null,array(array(
+                'type'=>E_ERROR,
+                'message'=>'page: 类型无效',
+                'file'=>__FILE__,
+                'line'=>1,
+                'is_exception'=>true,
+                'status'=>422,
+                'errors'=>array('page'=>array('类型无效'),'size'=>array('必须是整数'))
+            )),$container);
+            $this->assertCount(1,$log->messages);
+            $this->assertStringContainsString('Errors: {errors}',$log->messages[0]);
+            $this->assertSame(
+                array('page'=>array('类型无效'),'size'=>array('必须是整数')),
+                $log->contexts[0]['errors']
+            );
+        } finally {
+            Error::setInitialized(false);
+        }
     }
 
     /**

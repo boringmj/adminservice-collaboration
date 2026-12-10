@@ -285,6 +285,12 @@ final class Container implements \base\Container {
             foreach($types as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed')
                     continue;
+                // 接口不能直接装配: 明确拒绝, 避免回落到容器自动装配后绕过请求数据
+                if(interface_exists($type)) {
+                    if(is_subclass_of($type,RequestDtoInterface::class))
+                        throw new Exception('Request DTO "'.$type.'" must be a concrete class.');
+                    continue;
+                }
                 if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
                     continue;
                 // 类型收窄后再转字符串, 避免静态分析把 $type 当成接口实例

@@ -19,6 +19,7 @@ use Tests\Fixtures\DtoController;
 use Tests\Fixtures\LogStub;
 use Tests\Fixtures\OrderStatus;
 use Tests\Fixtures\Priority;
+use Tests\Fixtures\VariadicDto;
 use ReflectionMethod;
 
 use function file_get_contents;
@@ -360,6 +361,76 @@ class RequestDtoTest extends TestCase {
         } catch(ValidationException $e) {
             $this->assertArrayHasKey('page',$e->errors());
         }
+    }
+
+    /**
+     * 测试: 无构造参数的 DTO 同样执行规则校验
+     *
+     * @access public
+     * @return void
+     */
+    public function testRulesOnlyDtoIsValidated(): void {
+        $container=$this->container();
+        try {
+            $this->exec($container,'rulesOnly');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('token',$e->errors());
+        }
+
+        $container=$this->container(array('query'=>array('token'=>'abc')));
+        $this->assertTrue($this->exec($container,'rulesOnly')['ok']);
+    }
+
+    /**
+     * 测试: 枚举默认值按 backing 值参与校验
+     *
+     * @access public
+     * @return void
+     */
+    public function testEnumDefaultUsesBackingValueInValidation(): void {
+        $container=$this->container();
+        $this->assertSame('open',$this->exec($container,'enumRule')['status']);
+
+        $container=$this->container(array('query'=>array('status'=>'closed')));
+        $this->assertSame('closed',$this->exec($container,'enumRule')['status']);
+    }
+
+    /**
+     * 测试: 元数据构建拒绝可变参数构造函数
+     *
+     * @access public
+     * @return void
+     */
+    public function testMetadataRejectsVariadicConstructor(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('must not be variadic');
+        $metadata->constructorParams(VariadicDto::class);
+    }
+
+    /**
+     * 测试: 整数枚举拒绝越界数字字符串
+     *
+     * @access public
+     * @return void
+     */
+    public function testIntEnumRejectsOutOfRangeStrings(): void {
+        foreach(array((string)PHP_INT_MAX.'0','-'.(string)PHP_INT_MAX.'0') as $value) {
+            $container=$this->container(array('query'=>array('status'=>$value)));
+            try {
+                $this->exec($container,'boundaryEnum');
+                $this->fail('应当抛出校验异常: '.$value);
+            } catch(ValidationException $e) {
+                $this->assertArrayHasKey('status',$e->errors());
+            }
+        }
+
+        $container=$this->container(array('query'=>array('status'=>(string)PHP_INT_MAX)));
+        $this->assertSame(PHP_INT_MAX,$this->exec($container,'boundaryEnum')['status']);
+
+        $container=$this->container(array('query'=>array('status'=>(string)PHP_INT_MIN)));
+        $this->assertSame(PHP_INT_MIN,$this->exec($container,'boundaryEnum')['status']);
     }
 
     /**

@@ -168,4 +168,48 @@ final class DtoController {
         return array('page'=>$dto->page);
     }
 
+    /**
+     * 无构造参数的规则 DTO
+     *
+     * @access public
+     * @param RulesOnlyDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function rulesOnly(RulesOnlyDto $dto): array {
+        return array('ok'=>true);
+    }
+
+    /**
+     * 枚举默认值参与校验
+     *
+     * @access public
+     * @param EnumRuleDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function enumRule(EnumRuleDto $dto): array {
+        return array('status'=>$dto->status->value);
+    }
+
+    /**
+     * 可变参数 DTO
+     *
+     * @access public
+     * @param VariadicDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function variadic(VariadicDto $dto): array {
+        return array('ok'=>true);
+    }
+
+    /**
+     * 整数边界枚举
+     *
+     * @access public
+     * @param BoundaryEnumDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function boundaryEnum(BoundaryEnumDto $dto): array {
+        return array('status'=>$dto->status->value);
+    }
+
 }

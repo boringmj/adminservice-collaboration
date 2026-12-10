@@ -29,7 +29,9 @@ use function is_int;
 use function is_scalar;
 use function is_string;
 use function is_subclass_of;
+use function ltrim;
 use function preg_match;
+use function substr;
 use function trim;
 use function var_export;
 
@@ -107,8 +109,6 @@ final class RequestDtoHydrator {
             throw new Exception('Request DTO "'.$class.'" is not instantiable.');
         $params=$this->metadata->constructorParams($class);
         $constructor=$reflection->getConstructor();
-        if($params===array())
-            return $reflection->newInstance();
         $mask=$this->metadata->sourceMask($class)??Request::ALL_PARAM;
         // self / parent 以构造函数声明类为准, 继承而来的构造函数不能按当前 DTO 解析
         $declaring_class=$constructor===null?$class:$constructor->getDeclaringClass()->getName();
@@ -125,7 +125,7 @@ final class RequestDtoHydrator {
             $types=$this->resolveTypes((array)$meta['types'],$declaring_class);
             $raw=$this->request->param($name,$mask,$sentinel);
             $missing=$raw===$sentinel;
-            $data[$name]=$missing?null:$raw;
+            $data[$name]=$missing?null:self::validationValue($raw);
             if($missing) {
                 if(!empty($meta['has_default'])) {
                     // 对象默认值(枚举 case / new 表达式)不在元数据中缓存, 从反射实时读取
@@ -134,7 +134,7 @@ final class RequestDtoHydrator {
                         :$meta['default'];
                     $values[]=$default;
                     // 校验看到的是实际生效的默认值, 而不是缺失的 null
-                    $data[$name]=$default;
+                    $data[$name]=self::validationValue($default);
                 } elseif(!empty($meta['allows_null'])) {
                     $values[]=null;
                 } else {
@@ -228,9 +228,10 @@ final class RequestDtoHydrator {
         $backing=(string)(new \ReflectionEnum($enum_class))->getBackingType();
         if($backing==='int') {
             if(is_string($value)) {
-                if(preg_match('/^[+-]?\d+$/',trim($value))!==1)
+                $int=self::intFromString($value);
+                if($int===null)
                     return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
-                $value=(int)$value;
+                $value=$int;
             } elseif(!is_int($value))
                 return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
         } else {
@@ -243,6 +244,31 @@ final class RequestDtoHydrator {
         if($case===null)
             return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
         return array('ok'=>true,'value'=>$case);
+    }
+
+    /**
+     * 将整数字符串转为 int
+     *
+     * - 超出 int 范围的字符串返回 null, 不做夹取
+     *
+     * @access private
+     * @param string $value 整数字符串
+     * @return int|null
+     */
+    private static function intFromString(string $value): ?int {
+        $value=trim($value);
+        if(preg_match('/^[+-]?\d+$/',$value)!==1)
+            return null;
+        $int=(int)$value;
+        $negative=$value[0]==='-';
+        $digits=$negative?substr($value,1):$value;
+        if($digits!==''&&$digits[0]==='+')
+            $digits=substr($digits,1);
+        $digits=ltrim($digits,'0');
+        if($digits==='')
+            $digits='0';
+        $canonical=($negative&&$digits!=='0'?'-':'').$digits;
+        return (string)$int===$canonical?$int:null;
     }
 
     /**
@@ -326,6 +352,19 @@ final class RequestDtoHydrator {
             foreach((array)$messages as $message)
                 $errors[$field][]=(string)$message;
         }
+    }
+
+    /**
+     * 校验数据中的值
+     *
+     * - 枚举默认值以 backing 值参与校验, 避免 FormValidator 把枚举对象当作非法值
+     *
+     * @access private
+     * @param mixed $value 值
+     * @return mixed
+     */
+    private static function validationValue(mixed $value): mixed {
+        return $value instanceof BackedEnum?$value->value:$value;
     }
 
     /**

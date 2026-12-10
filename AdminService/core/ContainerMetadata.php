@@ -233,15 +233,21 @@ final class ContainerMetadata {
      * 校验请求 DTO 构造参数类型
      *
      * - 只接受具体枚举类; `BackedEnum` / `UnitEnum` / `Enum` 接口与无 backing 枚举直接拒绝
+     * - 可变参数构造函数直接拒绝
      *
      * @access private
      * @param class-string $class DTO 类名
      * @param array<array<string,mixed>> $params 构造参数描述符
      * @return void
-     * @throws Exception 存在不受支持的类型声明
+     * @throws Exception 存在不受支持的声明
      */
     private function assertDtoConstructorParams(string $class,array $params): void {
         foreach($params as $meta) {
+            if(!empty($meta['is_variadic']))
+                throw new Exception(
+                    'Request DTO "'.$class.'" constructor parameter "'.(string)($meta['name']??'').
+                    '" must not be variadic.'
+                );
             foreach((array)($meta['types']??array()) as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
                     continue;

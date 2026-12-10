@@ -12,6 +12,7 @@ use base\RoutingInterface;
 use AdminService\ContextStorage;
 use AdminService\Exception;
 use AdminService\Pipeline;
+use AdminService\RequestContext;
 use ReflectionAttribute;
 use ReflectionClass;
 use ReflectionException;

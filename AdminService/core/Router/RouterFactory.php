@@ -79,7 +79,7 @@ final class RouterFactory {
      * @access public
      * @param ConfigInterface $config 当前配置(由调用方传入, 避免提供器自己摸门面)
      * @return Router
-     * @throws \AdminService\Exception
+     * @throws Exception
      */
     public function get(ConfigInterface $config): Router {
         $route_key=$this->routeKey($config);
@@ -168,7 +168,7 @@ final class RouterFactory {
      * @access public
      * @param ConfigInterface $config 当前配置
      * @return Router
-     * @throws \AdminService\Exception
+     * @throws Exception
      */
     public function live(ConfigInterface $config): Router {
         return $this->build($config);
@@ -182,7 +182,7 @@ final class RouterFactory {
      * @access public
      * @param ConfigInterface $config 当前配置
      * @return array<string,mixed>
-     * @throws \AdminService\Exception
+     * @throws Exception
      */
     public function inspect(ConfigInterface $config): array {
         $store=$this->storeFor($config);
@@ -254,7 +254,7 @@ final class RouterFactory {
      * @access private
      * @param ConfigInterface $config 当前配置
      * @return Router
-     * @throws \AdminService\Exception
+     * @throws Exception
      */
     private function loadOrBuild(ConfigInterface $config): Router {
         $store=$this->storeFor($config);
@@ -313,7 +313,7 @@ final class RouterFactory {
      * @access private
      * @param ConfigInterface $config 当前配置
      * @return Router
-     * @throws \AdminService\Exception
+     * @throws Exception
      */
     private function build(ConfigInterface $config): Router {
         $router=new Router();
@@ -339,7 +339,7 @@ final class RouterFactory {
      * @param Router $router 路由表
      * @param string $path 路由文件或目录路径
      * @return void
-     * @throws \AdminService\Exception 路径不存在
+     * @throws Exception 路径不存在
      */
     private function loadRoutes(Router $router,string $path): void {
         if(is_dir($path)) {

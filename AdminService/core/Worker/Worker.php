@@ -187,7 +187,7 @@ final class Worker {
      *
      * @access public
      * @param WorkerRequest $request 请求
-     * @param callable(WorkerResponse):void|null $emit 响应写出回调(null = 只返回, 由调用方写出)
+     * @param (callable(WorkerResponse):void)|null $emit 响应写出回调(null = 只返回, 由调用方写出)
      * @return WorkerResponse
      */
     public function handle(WorkerRequest $request,?callable $emit=null): WorkerResponse {

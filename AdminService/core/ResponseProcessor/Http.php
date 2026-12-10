@@ -4,6 +4,7 @@ namespace AdminService\ResponseProcessor;
 
 use AdminService\Exception;
 use base\AbstractResponseProcessor;
+use base\ResponseDtoInterface;
 
 use function is_array;
 use function is_bool;
@@ -26,6 +27,9 @@ class Http extends AbstractResponseProcessor {
      */
     public function handle(): void {
         $temp=$this->getResponse()->body();
+        // 响应 DTO 先转数组, 输出字段由 toArray() 决定
+        if($temp instanceof ResponseDtoInterface)
+            $temp=$temp->toArray();
         // 将bool值转为字面量
         if(is_bool($temp)) $temp=$temp?'true':'false';
         // 如果是数字型则转为字符串

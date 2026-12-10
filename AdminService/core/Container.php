@@ -10,6 +10,7 @@ use base\ExecutionFlow;
 use base\Request;
 use base\RequestDtoInterface;
 use ReflectionException;
+use AdminService\Dto\RequestDtoHydrator;
 use AdminService\Exception;
 use AdminService\exception\CircularDependencyException;
 use AdminService\exception\ClassUnavailableException;

@@ -1,8 +1,13 @@
 <?php
 
-namespace AdminService;
+namespace AdminService\Dto;
 
+use AdminService\ArgumentResolver;
+use AdminService\ContainerMetadata;
+use AdminService\Exception;
+use AdminService\FormValidator;
 use AdminService\Http\ValidationException;
+use AdminService\ReflectionCache;
 use base\Request;
 use base\RequestDtoValidationInterface;
 use BackedEnum;
@@ -38,7 +43,7 @@ use function var_export;
  * - 字段错误一次性收集, 以 `ValidationException`(422) 抛出
  *
  * @access public
- * @package AdminService
+ * @package AdminService\Dto
  * @version 1.0.0
  */
 final class RequestDtoHydrator {

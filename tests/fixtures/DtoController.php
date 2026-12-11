@@ -339,4 +339,84 @@ final class DtoController {
         return array('ok'=>true);
     }
 
+    /**
+     * DTO 数组
+     *
+     * @access public
+     * @param DtoArrayListDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function dtoArray(DtoArrayListDto $dto): array {
+        $items=array();
+        foreach($dto->items as $item)
+            $items[]=array('name'=>$item->name,'id'=>$item->id);
+        return array('items'=>$items);
+    }
+
+    /**
+     * 带规则的 DTO 数组
+     *
+     * @access public
+     * @param DtoArrayRuleListDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function dtoArrayRule(DtoArrayRuleListDto $dto): array {
+        return array('count'=>count($dto->items));
+    }
+
+    /**
+     * DTO 数组必填
+     *
+     * @access public
+     * @param DtoArrayRequiredDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function dtoArrayRequired(DtoArrayRequiredDto $dto): array {
+        return array('count'=>count($dto->items));
+    }
+
+    /**
+     * DTO 数组嵌套深度
+     *
+     * @access public
+     * @param DtoArrayDepthDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function dtoArrayDepth(DtoArrayDepthDto $dto): array {
+        return array('count'=>count($dto->items));
+    }
+
+    /**
+     * 默认 DTO 数组带规则
+     *
+     * @access public
+     * @param DtoArrayDefaultRuleDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function dtoArrayDefaultRule(DtoArrayDefaultRuleDto $dto): array {
+        return array('count'=>count($dto->items));
+    }
+
+    /**
+     * 可空 DTO 数组
+     *
+     * @access public
+     * @param DtoArrayNullableDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function dtoArrayNullable(DtoArrayNullableDto $dto): array {
+        return array('count'=>$dto->items===null?null:count($dto->items));
+    }
+
+    /**
+     * 默认子对象参数没有对应属性
+     *
+     * @access public
+     * @param NestedPlainDefaultDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nestedPlain(NestedPlainDefaultDto $dto): array {
+        return array('ok'=>true);
+    }
+
 }

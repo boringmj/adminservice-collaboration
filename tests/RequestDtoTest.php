@@ -18,15 +18,23 @@ use base\ConfigInterface;
 use base\Request;
 use Tests\Fixtures\BaseRefDto;
 use Tests\Fixtures\DirectInterfaceParamDto;
+use Tests\Fixtures\DtoArrayBadDefaultDto;
+use Tests\Fixtures\DtoArrayInterfaceItemDto;
+use Tests\Fixtures\DtoArrayInvalidTypeDto;
+use Tests\Fixtures\DtoArrayItemDto;
+use Tests\Fixtures\DtoArrayMethodParam;
+use Tests\Fixtures\DtoArrayUnionDto;
 use Tests\Fixtures\DtoController;
 use Tests\Fixtures\DuplicateMapDto;
 use Tests\Fixtures\EmptyMapFromDto;
 use Tests\Fixtures\LogStub;
 use Tests\Fixtures\MapFromMethodParam;
+use Tests\Fixtures\NestedDepthDto;
 use Tests\Fixtures\NestedInterfaceDto;
 use Tests\Fixtures\NestedUserRuleDto;
 use Tests\Fixtures\OrderStatus;
 use Tests\Fixtures\Priority;
+use Tests\Fixtures\UnionDtoParamDto;
 use Tests\Fixtures\VariadicDto;
 use ReflectionMethod;
 
@@ -595,6 +603,29 @@ class RequestDtoTest extends TestCase {
     }
 
     /**
+     * 测试: JSON 大数解码为浮点后被整数目标拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testScalarIntJsonFloatOutOfRangeIsRejected(): void {
+        $request=new HttpRequest(array(
+            'headers'=>array('Content-Type'=>'application/json'),
+            'rawInput'=>'{"page":9300000000000000000}',
+            'server'=>array()
+        ));
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        try {
+            $this->exec($container,'scalarInt');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('page',$e->errors());
+            $this->assertStringContainsString('类型无效',$e->errors()['page'][0]);
+        }
+    }
+
+    /**
      * 测试: 嵌套 DTO 按子数组装配并支持映射
      *
      * @access public
@@ -720,6 +751,17 @@ class RequestDtoTest extends TestCase {
             $this->assertArrayHasKey('user.name',$e->errors());
             $this->assertArrayHasKey('user.token',$e->errors());
         }
+    }
+
+    /**
+     * 测试: 无规则且无嵌套 DTO 的默认对象允许构造函数参数无属性
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedPlainDefaultWithoutPropertyIsAllowed(): void {
+        $container=$this->container();
+        $this->assertTrue($this->exec($container,'nestedPlain')['ok']);
     }
 
     /**
@@ -864,6 +906,318 @@ class RequestDtoTest extends TestCase {
             new ReflectionCache(),
             0
         );
+    }
+
+    /**
+     * 测试: DTO 数组按顺序数组装配
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayHydratesElements(): void {
+        $container=$this->container(array('query'=>array(
+            'items'=>array(
+                array('item_name'=>'a','id'=>'1'),
+                array('item_name'=>'b','id'=>'2')
+            )
+        )));
+        $result=$this->exec($container,'dtoArray');
+        $this->assertSame(array(
+            array('name'=>'a','id'=>1),
+            array('name'=>'b','id'=>2)
+        ),$result['items']);
+    }
+
+    /**
+     * 测试: JSON 数组参与 DTO 数组装配
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayHydratesFromJson(): void {
+        $request=new HttpRequest(array(
+            'headers'=>array('Content-Type'=>'application/json'),
+            'rawInput'=>'{"items":[{"item_name":"a","id":1},{"item_name":"b","id":2}]}',
+            'server'=>array()
+        ));
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $result=$this->exec($container,'dtoArray');
+        $this->assertCount(2,$result['items']);
+        $this->assertSame('b',$result['items'][1]['name']);
+    }
+
+    /**
+     * 测试: DTO 数组接受空数组与缺键默认值
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayAcceptsEmptyAndDefault(): void {
+        $container=$this->container(array('query'=>array('items'=>array())));
+        $this->assertSame(array(),$this->exec($container,'dtoArray')['items']);
+
+        $container=$this->container();
+        $this->assertSame(array(),$this->exec($container,'dtoArray')['items']);
+    }
+
+    /**
+     * 测试: 可空 DTO 数组接受缺键与显式 null
+     *
+     * @access public
+     * @return void
+     */
+    public function testNullableDtoArrayAcceptsNull(): void {
+        $container=$this->container();
+        $this->assertNull($this->exec($container,'dtoArrayNullable')['count']);
+
+        $container=$this->container(array('query'=>array('items'=>null)));
+        $this->assertNull($this->exec($container,'dtoArrayNullable')['count']);
+
+        $container=$this->container(array('query'=>array(
+            'items'=>array(array('item_name'=>'a','id'=>'1'))
+        )));
+        $this->assertSame(1,$this->exec($container,'dtoArrayNullable')['count']);
+    }
+
+    /**
+     * 测试: DTO 数组必填字段缺失
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayRequired(): void {
+        $container=$this->container();
+        try {
+            $this->exec($container,'dtoArrayRequired');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('items',$e->errors());
+            $this->assertSame('字段 "items" 不能为空',$e->errors()['items'][0]);
+        }
+    }
+
+    /**
+     * 测试: DTO 数组字段必须是顺序数组
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayRejectsNonList(): void {
+        foreach(array(
+            array('x','类型无效'),
+            array(array('name'=>'a'),'必须是顺序数组')
+        ) as $case) {
+            $container=$this->container(array('query'=>array('items'=>$case[0])));
+            try {
+                $this->exec($container,'dtoArray');
+                $this->fail('应当抛出校验异常');
+            } catch(ValidationException $e) {
+                $this->assertArrayHasKey('items',$e->errors());
+                $this->assertStringContainsString($case[1],$e->errors()['items'][0]);
+            }
+        }
+    }
+
+    /**
+     * 测试: DTO 数组元素必须是对象数组
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayRejectsInvalidElement(): void {
+        $container=$this->container(array('query'=>array('items'=>array('x'))));
+        try {
+            $this->exec($container,'dtoArray');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('items.0',$e->errors());
+            $this->assertStringContainsString('类型无效',$e->errors()['items.0'][0]);
+        }
+    }
+
+    /**
+     * 测试: DTO 数组元素规则错误带索引前缀
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayElementRulesUseIndexedKeys(): void {
+        $container=$this->container(array('query'=>array('items'=>array(
+            array('name'=>'a'),
+            array()
+        ))));
+        try {
+            $this->exec($container,'dtoArrayRule');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('items.0.name',$e->errors());
+            $this->assertArrayHasKey('items.0.token',$e->errors());
+            $this->assertArrayHasKey('items.1.name',$e->errors());
+            $this->assertArrayHasKey('items.1.token',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: DTO 数组元素可以是已构造实例
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayAcceptsInstances(): void {
+        $container=$this->container(array('query'=>array(
+            'items'=>array(new DtoArrayItemDto('a',1))
+        )));
+        $this->assertSame(
+            array(array('name'=>'a','id'=>1)),
+            $this->exec($container,'dtoArray')['items']
+        );
+    }
+
+    /**
+     * 测试: DTO 数组元素受深度上限约束
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayElementDepthLimit(): void {
+        $container=$this->container(array('query'=>array(
+            'items'=>array(array('child'=>array('child'=>array())))
+        )));
+        $container->instance(ConfigInterface::class,new Repository(array(
+            'request'=>array('default'=>array('dto'=>array('max_depth'=>1)))
+        )));
+        try {
+            $this->exec($container,'dtoArrayDepth');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('items.0.child',$e->errors());
+            $this->assertStringContainsString(
+                '嵌套层级超过上限',
+                $e->errors()['items.0.child'][0]
+            );
+        }
+    }
+
+    /**
+     * 测试: DTO 数组实例元素受深度上限约束
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayInstanceDepthLimit(): void {
+        $container=$this->container(array('query'=>array(
+            'items'=>array(new NestedDepthDto(new NestedDepthDto()))
+        )));
+        $container->instance(ConfigInterface::class,new Repository(array(
+            'request'=>array('default'=>array('dto'=>array('max_depth'=>1)))
+        )));
+        try {
+            $this->exec($container,'dtoArrayDepth');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('items.0.child',$e->errors());
+            $this->assertStringContainsString(
+                '嵌套层级超过上限',
+                $e->errors()['items.0.child'][0]
+            );
+        }
+    }
+
+    /**
+     * 测试: 默认 DTO 数组中的元素同样执行规则
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayDefaultElementsAreValidated(): void {
+        $container=$this->container();
+        try {
+            $this->exec($container,'dtoArrayDefaultRule');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('items.0.name',$e->errors());
+            $this->assertArrayHasKey('items.0.token',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: DtoArray 参数必须是 array 类型
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayRequiresArrayType(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('typed array');
+        $metadata->constructorParams(DtoArrayInvalidTypeDto::class);
+    }
+
+    /**
+     * 测试: DtoArray 参数不能与其他类型组成联合类型
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayUnionIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('typed array');
+        $metadata->constructorParams(DtoArrayUnionDto::class);
+    }
+
+    /**
+     * 测试: DtoArray 默认数组元素必须是元素类实例
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayBadDefaultIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('default must contain');
+        $metadata->constructorParams(DtoArrayBadDefaultDto::class);
+    }
+
+    /**
+     * 测试: 嵌套 DTO 不能与其他类型组成联合类型
+     *
+     * @access public
+     * @return void
+     */
+    public function testUnionDtoParamIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('must not combine');
+        $metadata->constructorParams(UnionDtoParamDto::class);
+    }
+
+    /**
+     * 测试: DtoArray 元素不能是接口
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayRejectsInterfaceElement(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('concrete Request DTO');
+        $metadata->constructorParams(DtoArrayInterfaceItemDto::class);
+    }
+
+    /**
+     * 测试: 非 DTO 构造函数参数上的 DtoArray 被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testDtoArrayOutsideDtoConstructorIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $method=new ReflectionMethod(DtoArrayMethodParam::class,'run');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('only supported');
+        $metadata->methodParams($method);
     }
 
     /**

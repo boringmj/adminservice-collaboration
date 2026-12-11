@@ -9,6 +9,7 @@ use base\Attribute\AutowireMethod;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
 use base\Attribute\Config as ConfigAttribute;
+use base\Attribute\DtoArray as DtoArrayAttribute;
 use base\Attribute\MapFrom as MapFromAttribute;
 use base\Attribute\Source as SourceAttribute;
 use base\ConfigInterface;
@@ -26,6 +27,7 @@ use function array_map;
 use function array_unique;
 use function array_values;
 use function class_exists;
+use function count;
 use function enum_exists;
 use function explode;
 use function interface_exists;
@@ -55,7 +57,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=5;
+    private const VERSION=6;
 
     /**
      * 反射缓存
@@ -235,6 +237,7 @@ final class ContainerMetadata {
      *
      * - 只接受具体枚举类; `BackedEnum` / `UnitEnum` / `Enum` 接口与无 backing 枚举直接拒绝
      * - 嵌套 DTO 参数必须是具体且可实例化的类
+     * - 对象数组元素类必须是具体且可实例化的请求 DTO 类, 参数类型必须是 array
      * - 可变参数构造函数直接拒绝
      * - 同一构造函数内的字段名映射键不能重复
      *
@@ -261,6 +264,47 @@ final class ContainerMetadata {
                     '" maps duplicate request key "'.$key.'".'
                 );
             $keys[$key]=true;
+            $dto_array=(string)($meta['dto_array']??'');
+            if($dto_array!=='') {
+                $array_types=array();
+                foreach((array)($meta['types']??array()) as $type)
+                    if(is_string($type)&&$type!==''&&$type!=='NULL'&&$type!=='mixed')
+                        $array_types[]=$type;
+                if($array_types!==array('array'))
+                    throw new Exception(
+                        'Request DTO "'.$class.'" parameter "'.$name.'" with DtoArray must be typed array.'
+                    );
+                if(interface_exists($dto_array)
+                    &&($dto_array===RequestDtoInterface::class||is_subclass_of($dto_array,RequestDtoInterface::class)))
+                    throw new Exception(
+                        'Request DTO "'.$class.'" parameter "'.$name.
+                        '" must use a concrete Request DTO class, "'.$dto_array.'" is an interface.'
+                    );
+                if(!class_exists($dto_array)||!is_subclass_of($dto_array,RequestDtoInterface::class))
+                    throw new Exception(
+                        'Request DTO "'.$class.'" parameter "'.$name.
+                        '" must use a concrete Request DTO class, "'.$dto_array.'" is not supported.'
+                    );
+                if(!(new ReflectionClass($dto_array))->isInstantiable())
+                    throw new Exception(
+                        'Request DTO "'.$class.'" parameter "'.$name.
+                        '" must use an instantiable Request DTO class, "'.$dto_array.'" is not instantiable.'
+                    );
+            }
+            $value_types=array();
+            $dto_types=array();
+            foreach((array)($meta['types']??array()) as $type) {
+                if(!is_string($type)||$type===''||$type==='NULL'||$type==='mixed'||$type==='object')
+                    continue;
+                $value_types[]=$type;
+                if(class_exists($type)&&is_subclass_of($type,RequestDtoInterface::class))
+                    $dto_types[]=$type;
+            }
+            if($dto_types!==array()&&count($value_types)>1)
+                throw new Exception(
+                    'Request DTO "'.$class.'" parameter "'.$name.
+                    '" must not combine a nested DTO with other types.'
+                );
             foreach((array)($meta['types']??array()) as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
                     continue;
@@ -439,15 +483,31 @@ final class ContainerMetadata {
                     continue;
                 if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
                     continue;
-                if(isset($seen[$type]))
-                    continue;
-                $seen[$type]=true;
-                $this->constructorParams($type);
-                $constructor=$this->reflections->getClass($type)->getConstructor();
-                if($constructor!==null)
-                    $this->warmDtoTypes($this->methodParams($constructor),$seen);
+                $this->warmDtoClass($type,$seen);
             }
+            $dto_array=(string)($meta['dto_array']??'');
+            if($dto_array!==''&&class_exists($dto_array)&&is_subclass_of($dto_array,RequestDtoInterface::class))
+                $this->warmDtoClass($dto_array,$seen);
         }
+    }
+
+    /**
+     * 预热单个 DTO 类
+     *
+     * @access private
+     * @param class-string $type DTO 类名
+     * @param array<class-string,true> $seen 已访问的 DTO 类名
+     * @return void
+     * @throws Exception 请求 DTO 声明不受支持
+     */
+    private function warmDtoClass(string $type,array &$seen): void {
+        if(isset($seen[$type]))
+            return;
+        $seen[$type]=true;
+        $this->constructorParams($type);
+        $constructor=$this->reflections->getClass($type)->getConstructor();
+        if($constructor!==null)
+            $this->warmDtoTypes($this->methodParams($constructor),$seen);
     }
 
     /**
@@ -640,8 +700,17 @@ final class ContainerMetadata {
         $has_default=$parameter->isDefaultValueAvailable();
         $default=null;
         $default_object=false;
+        $dto_array=$this->dtoArrayMeta($parameter);
         if($has_default) {
             $default=$parameter->getDefaultValue();
+            if($dto_array!==''&&is_array($default)) {
+                foreach($default as $item)
+                    if(!($item instanceof $dto_array))
+                        throw new \InvalidArgumentException(
+                            'Request DTO parameter "'.$parameter->getName().
+                            '" default must contain "'.$dto_array.'" instances.'
+                        );
+            }
             // 对象默认值(枚举 case / new 表达式)不可导出: 不缓存值, 读取方从反射实时取
             if(!$this->isExportableValue($default)) {
                 $default_object=true;
@@ -657,7 +726,8 @@ final class ContainerMetadata {
             'default'=>$default,
             'default_object'=>$default_object,
             'config'=>$this->configMeta($parameter),
-            'map'=>$this->mapMeta($parameter)
+            'map'=>$this->mapMeta($parameter),
+            'dto_array'=>$dto_array
         );
     }
 
@@ -673,14 +743,43 @@ final class ContainerMetadata {
         $attributes=$parameter->getAttributes(MapFromAttribute::class);
         if($attributes===array())
             return '';
+        $this->assertDtoConstructorParameter($parameter,'MapFrom');
+        return $attributes[0]->newInstance()->getKey();
+    }
+
+    /**
+     * 构建对象数组元数据
+     *
+     * @access private
+     * @param ReflectionParameter $parameter 参数
+     * @return string 元素类名(空字符串表示不是对象数组)
+     * @throws \InvalidArgumentException 注解用于非 DTO 构造函数参数, 或类名为空
+     */
+    private function dtoArrayMeta(ReflectionParameter $parameter): string {
+        $attributes=$parameter->getAttributes(DtoArrayAttribute::class);
+        if($attributes===array())
+            return '';
+        $this->assertDtoConstructorParameter($parameter,'DtoArray');
+        return $attributes[0]->newInstance()->getClass();
+    }
+
+    /**
+     * 校验注解位于请求 DTO 构造函数参数上
+     *
+     * @access private
+     * @param ReflectionParameter $parameter 参数
+     * @param string $attribute 注解名
+     * @return void
+     * @throws \InvalidArgumentException 注解位置不合法
+     */
+    private function assertDtoConstructorParameter(ReflectionParameter $parameter,string $attribute): void {
         $function=$parameter->getDeclaringFunction();
         if(!($function instanceof ReflectionMethod)
             ||!$function->isConstructor()
             ||!is_subclass_of($function->getDeclaringClass()->getName(),RequestDtoInterface::class))
             throw new \InvalidArgumentException(
-                'MapFrom is only supported on request DTO constructor parameters.'
+                $attribute.' is only supported on request DTO constructor parameters.'
             );
-        return $attributes[0]->newInstance()->getKey();
     }
 
     /**

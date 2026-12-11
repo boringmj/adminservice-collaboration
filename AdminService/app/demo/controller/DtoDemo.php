@@ -2,6 +2,7 @@
 
 namespace app\demo\controller;
 
+use app\demo\dto\ContactsDto;
 use app\demo\dto\PaginationDto;
 use app\demo\dto\RegisterDto;
 use app\demo\dto\UserSummaryDto;
@@ -52,6 +53,24 @@ class DtoDemo extends Controller {
                 'phone'=>$query->contact->phone
             )
         );
+    }
+
+    /**
+     * 回显 DTO 数组
+     *
+     * - `contacts` 是顺序数组, 每个元素按同名子数组装配
+     *
+     * @access public
+     * @param ContactsDto $query 联系人参数
+     * @return array<string,mixed>
+     */
+    #[Route('GET','/demo/dto/array',name:'demo.dto.array')]
+    #[Produces('application/json')]
+    public function dtoArray(ContactsDto $query): array {
+        $contacts=array();
+        foreach($query->contacts as $contact)
+            $contacts[]=array('name'=>$contact->name,'phone'=>$contact->phone);
+        return array('contacts'=>$contacts);
     }
 
 }

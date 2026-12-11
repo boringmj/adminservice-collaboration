@@ -369,12 +369,23 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                     &&$float<(float)PHP_INT_MAX;
             }
             // 数字字符串 → int/float
-            if((in_array('integer',$types,true)||in_array('double',$types,true))&&is_numeric($arg))
+            if(is_string($arg)
+                &&(in_array('integer',$types,true)||in_array('double',$types,true))
+                &&is_numeric($arg))
                 return true;
             // int/float/bool/Stringable → string
             if(in_array('string',$types,true)
                 &&(is_int($arg)||is_float($arg)||is_bool($arg)||$arg instanceof \Stringable))
                 return true;
+            // 整数目标拒绝超出 int 范围的浮点值
+            if(in_array('integer',$types,true)
+                &&!in_array('double',$types,true)
+                &&!in_array('string',$types,true)
+                &&!in_array('boolean',$types,true)
+                &&is_float($arg))
+                return is_finite($arg)
+                    &&$arg>=(float)PHP_INT_MIN
+                    &&$arg<(float)PHP_INT_MAX;
             // float/bool → int
             if(in_array('integer',$types,true)&&(is_float($arg)||is_bool($arg)))
                 return true;
@@ -482,8 +493,15 @@ final class ArgumentResolver implements ArgumentResolverInterface {
         elseif(is_float($value)) {
             if(in_array('string',$types,true))
                 return (string)$value;
-            if(in_array('integer',$types,true))
-                return (int)$value;
+            if(in_array('integer',$types,true)) {
+                if(is_finite($value)
+                    &&$value>=(float)PHP_INT_MIN
+                    &&$value<(float)PHP_INT_MAX)
+                    return (int)$value;
+                if(in_array('boolean',$types,true))
+                    return (bool)$value;
+                throw new Exception('Numeric value is out of int range.');
+            }
             if(in_array('boolean',$types,true))
                 return (bool)$value;
         }

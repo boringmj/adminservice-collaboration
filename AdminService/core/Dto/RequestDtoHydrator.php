@@ -157,16 +157,21 @@ final class RequestDtoHydrator {
                     $values[]=$default;
                     // 校验看到的是实际生效的默认值, 而不是缺失的 null
                     $data[$name]=self::validationValue($default);
-                    if($default instanceof RequestDtoInterface) {
-                        $nested_errors=$this->validateObject($default::class,$default,$field.'.',$depth);
-                        foreach($nested_errors as $error_field=>$messages) {
-                            $error_field=(string)$error_field;
-                            if(!isset($errors[$error_field]))
-                                $errors[$error_field]=array();
-                            foreach((array)$messages as $message)
-                                $errors[$error_field][]=(string)$message;
-                        }
-                    }
+                    if($default instanceof RequestDtoInterface)
+                        self::mergeErrors($errors,$this->validateObject(
+                            $default::class,
+                            $default,
+                            $field.'.',
+                            $depth+1
+                        ));
+                    $dto_array=(string)($meta['dto_array']??'');
+                    if($dto_array!==''&&is_array($default))
+                        self::mergeErrors($errors,$this->validateDtoArrayInstances(
+                            $dto_array,
+                            $field,
+                            $default,
+                            $depth
+                        ));
                 } elseif(!empty($meta['allows_null'])) {
                     $values[]=null;
                 } else {
@@ -175,18 +180,16 @@ final class RequestDtoHydrator {
                 }
                 continue;
             }
-            $result=$this->castValue($types,$field,$raw,$depth);
+            $dto_array=(string)($meta['dto_array']??'');
+            // 显式 null 交给 castValue, 由类型是否允许 null 决定
+            $result=($dto_array===''||$raw===null)
+                ?$this->castValue($types,$field,$raw,$depth)
+                :$this->castDtoArray($dto_array,$field,$raw,$depth);
             if($result['ok'])
                 $values[]=$result['value'];
-            elseif(isset($result['errors'])) {
-                foreach($result['errors'] as $error_field=>$messages) {
-                    $error_field=(string)$error_field;
-                    if(!isset($errors[$error_field]))
-                        $errors[$error_field]=array();
-                    foreach((array)$messages as $message)
-                        $errors[$error_field][]=(string)$message;
-                }
-            } else
+            elseif(isset($result['errors']))
+                self::mergeErrors($errors,$result['errors']);
+            else
                 $errors[$field][]=$result['error'];
         }
         $this->collectRuleData($class,$input,$sentinel,$data);
@@ -232,7 +235,7 @@ final class RequestDtoHydrator {
             if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
                 continue;
             if($value instanceof $type) {
-                $nested_errors=$this->validateObject($value::class,$value,$name.'.',$depth);
+                $nested_errors=$this->validateObject($value::class,$value,$name.'.',$depth+1);
                 if($nested_errors!==array())
                     return array('ok'=>false,'errors'=>$nested_errors);
                 return array('ok'=>true,'value'=>$value);
@@ -276,6 +279,90 @@ final class RequestDtoHydrator {
         if(!$this->arguments->isValidType($value,$types))
             return array('ok'=>false,'error'=>self::typeMessage($name,$value,$types));
         return array('ok'=>true,'value'=>$this->arguments->castParam($value,$types));
+    }
+
+    /**
+     * 转换请求 DTO 数组
+     *
+     * @access private
+     * @param class-string $element_class 元素 DTO 类名
+     * @param string $field 字段名(含嵌套前缀)
+     * @param mixed $value 请求值
+     * @param int $depth 当前嵌套深度
+     * @return array{ok:bool,value?:list<object>,error?:string,errors?:array<string,list<string>>}
+     */
+    private function castDtoArray(string $element_class,string $field,mixed $value,int $depth): array {
+        if(!is_array($value))
+            return array('ok'=>false,'error'=>self::typeMessage($field,$value,array('array')));
+        if(!array_is_list($value))
+            return array('ok'=>false,'error'=>'字段 "'.$field.'" 必须是顺序数组');
+        $items=array();
+        $errors=array();
+        foreach($value as $index=>$item) {
+            $item_field=$field.'.'.$index;
+            if($item instanceof $element_class) {
+                $nested_errors=$this->validateObject($item::class,$item,$item_field.'.',$depth+1);
+                if($nested_errors!==array()) {
+                    self::mergeErrors($errors,$nested_errors);
+                    continue;
+                }
+                $items[]=$item;
+                continue;
+            }
+            if(!is_array($item)) {
+                $errors[$item_field][]=self::typeMessage($item_field,$item,array($element_class));
+                continue;
+            }
+            if($item!==array()&&array_is_list($item)) {
+                $errors[$item_field][]='字段 "'.$item_field.'" 必须是对象数组';
+                continue;
+            }
+            if($depth+1>$this->max_depth) {
+                $errors[$item_field][]='字段 "'.$item_field.'" 嵌套层级超过上限';
+                continue;
+            }
+            try {
+                $items[]=$this->hydrate($element_class,new ArrayInput($item),$item_field.'.',$depth+1);
+            } catch(ValidationException $e) {
+                self::mergeErrors($errors,$e->errors());
+            }
+        }
+        if($errors!==array())
+            return array('ok'=>false,'errors'=>$errors);
+        return array('ok'=>true,'value'=>$items);
+    }
+
+    /**
+     * 校验默认 DTO 数组中的实例
+     *
+     * @access private
+     * @param class-string $element_class 元素类名
+     * @param string $field 字段名
+     * @param array<mixed> $items 默认值
+     * @param int $depth 当前嵌套深度
+     * @return array<string,list<string>> 字段错误
+     * @throws Exception 默认值包含非元素类实例
+     */
+    private function validateDtoArrayInstances(string $element_class,string $field,array $items,int $depth): array {
+        $errors=array();
+        foreach($items as $index=>$item) {
+            if(!($item instanceof $element_class))
+                throw new Exception(
+                    'Request DTO default array field "'.$field.'" must contain "'.$element_class.'" instances.'
+                );
+            $item_field=$field.'.'.$index;
+            if($depth+1>$this->max_depth) {
+                $errors[$item_field][]='字段 "'.$item_field.'" 嵌套层级超过上限';
+                continue;
+            }
+            self::mergeErrors($errors,$this->validateObject(
+                $item::class,
+                $item,
+                $item_field.'.',
+                $depth+1
+            ));
+        }
+        return $errors;
     }
 
     /**
@@ -417,32 +504,61 @@ final class RequestDtoHydrator {
         $errors=array();
         $reflection=$this->reflections->getClass($class);
         $params=$this->metadata->constructorParams($class);
+        $needs_validation=is_subclass_of($class,RequestDtoValidationInterface::class);
         $data=array();
         foreach($params as $meta) {
             $name=(string)$meta['name'];
-            if(!$reflection->hasProperty($name))
-                throw new Exception(
-                    'Request DTO "'.$class.'" instance cannot be validated: constructor parameter "'.$name.'" has no property.'
-                );
+            if(!$reflection->hasProperty($name)) {
+                $is_nested=false;
+                foreach((array)($meta['types']??array()) as $type) {
+                    if(is_string($type)&&class_exists($type)
+                        &&is_subclass_of($type,RequestDtoInterface::class)) {
+                        $is_nested=true;
+                        break;
+                    }
+                }
+                if($needs_validation||$is_nested)
+                    throw new Exception(
+                        'Request DTO "'.$class.'" instance cannot be validated: constructor parameter "'.$name.'" has no property.'
+                    );
+                $data[$name]=null;
+                continue;
+            }
             $value=$reflection->getProperty($name)->getValue($object);
             $data[$name]=self::validationValue($value);
+            if(is_array($value)) {
+                foreach($value as $index=>$item) {
+                    if(!($item instanceof RequestDtoInterface))
+                        continue;
+                    $field=$prefix.$name.'.'.$index;
+                    if($depth+1>$this->max_depth) {
+                        $errors[$field][]='字段 "'.$field.'" 嵌套层级超过上限';
+                        continue;
+                    }
+                    self::mergeErrors($errors,$this->validateObject(
+                        $item::class,
+                        $item,
+                        $field.'.',
+                        $depth+1
+                    ));
+                }
+                continue;
+            }
             if(!($value instanceof RequestDtoInterface))
                 continue;
+            $field=$prefix.$name;
             if($depth+1>$this->max_depth) {
-                $field=$prefix.$name;
                 $errors[$field][]='字段 "'.$field.'" 嵌套层级超过上限';
                 continue;
             }
-            $nested=$this->validateObject($value::class,$value,$prefix.$name.'.',$depth+1);
-            foreach($nested as $field=>$messages) {
-                $field=(string)$field;
-                if(!isset($errors[$field]))
-                    $errors[$field]=array();
-                foreach((array)$messages as $message)
-                    $errors[$field][]=(string)$message;
-            }
+            self::mergeErrors($errors,$this->validateObject(
+                $value::class,
+                $value,
+                $field.'.',
+                $depth+1
+            ));
         }
-        if(is_subclass_of($class,RequestDtoValidationInterface::class)) {
+        if($needs_validation) {
             foreach(array_keys($class::rules()) as $field) {
                 $field=(string)$field;
                 if(array_key_exists($field,$data))
@@ -454,6 +570,24 @@ final class RequestDtoHydrator {
             $this->validate($class,$data,$errors,array(),$prefix);
         }
         return $errors;
+    }
+
+    /**
+     * 合并字段错误
+     *
+     * @access private
+     * @param array<string,list<string>> $errors 目标错误
+     * @param array<string,list<string>> $incoming 新错误
+     * @return void
+     */
+    private static function mergeErrors(array &$errors,array $incoming): void {
+        foreach($incoming as $field=>$messages) {
+            $field=(string)$field;
+            if(!isset($errors[$field]))
+                $errors[$field]=array();
+            foreach((array)$messages as $message)
+                $errors[$field][]=(string)$message;
+        }
     }
 
     /**

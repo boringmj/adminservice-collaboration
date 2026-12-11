@@ -215,6 +215,24 @@ class ParamCastTest extends TestCase {
     }
 
     /**
+     * 测试越界浮点值不被夹取为 int
+     *
+     * @access public
+     * @return void
+     */
+    public function testIntOutOfRangeFloatIsRejected(): void {
+        $target=new ParamCastTarget();
+        foreach(array(9.3e18,-9.3e18,INF) as $value) {
+            try {
+                App::exec_class_function($target,'toInt',array('x'=>$value));
+                $this->fail('应当拒绝越界整数');
+            } catch(Exception $e) {
+                $this->assertInstanceOf(Exception::class,$e);
+            }
+        }
+    }
+
+    /**
      * 测试 int|float 联合类型的越界整数字符串转 float
      *
      * @access public

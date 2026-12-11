@@ -38,7 +38,7 @@ use function var_export;
 /**
  * 请求 DTO 装配器
  *
- * - 按构造函数参数装配: 参数名即请求键名, 支持 `Source` 类级数据区声明
+ * - 按构造函数参数装配: 参数名即请求键名, `MapFrom` 可改名; 支持 `Source` 类级数据区声明
  * - 缺键时取构造函数默认值或 null; 既无默认值也不可空的参数记为字段错误
  * - 类型转换与参数解析器口径一致; `BackedEnum` 用 `tryFrom()` 转换
  * - 实现了 `RequestDtoValidationInterface` 时复用 `FormValidator` 执行规则校验
@@ -123,7 +123,10 @@ final class RequestDtoHydrator {
             if(!empty($meta['is_variadic']))
                 throw new Exception('Request DTO "'.$class.'" constructor parameter "'.$name.'" must not be variadic.');
             $types=$this->resolveTypes((array)$meta['types'],$declaring_class);
-            $raw=$this->request->param($name,$mask,$sentinel);
+            $key=(string)($meta['map']??'');
+            if($key==='')
+                $key=$name;
+            $raw=$this->request->param($key,$mask,$sentinel);
             $missing=$raw===$sentinel;
             $data[$name]=$missing?null:self::validationValue($raw);
             if($missing) {
@@ -357,7 +360,7 @@ final class RequestDtoHydrator {
     /**
      * 校验数据中的值
      *
-     * - 枚举默认值以 backing 值参与校验, 避免 FormValidator 把枚举对象当作非法值
+     * - 枚举值(默认值或请求原值)以 backing 值参与校验, 避免 FormValidator 把枚举对象当作非法值
      *
      * @access private
      * @param mixed $value 值

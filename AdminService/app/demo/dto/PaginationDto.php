@@ -2,6 +2,7 @@
 
 namespace app\demo\dto;
 
+use base\Attribute\MapFrom;
 use base\RequestDtoInterface;
 use base\RequestDtoValidationInterface;
 
@@ -22,6 +23,7 @@ final class PaginationDto implements RequestDtoInterface,RequestDtoValidationInt
      */
     public function __construct(
         public int $page=1,
+        #[MapFrom('page_size')]
         public int $size=10,
         public string $keyword=''
     ) {

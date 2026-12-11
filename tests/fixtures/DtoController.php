@@ -212,4 +212,26 @@ final class DtoController {
         return array('status'=>$dto->status->value);
     }
 
+    /**
+     * 字段名映射
+     *
+     * @access public
+     * @param MappedDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function mapped(MappedDto $dto): array {
+        return array('userName'=>$dto->userName,'page'=>$dto->page);
+    }
+
+    /**
+     * 映射字段必填
+     *
+     * @access public
+     * @param MappedRequiredDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function mappedRequired(MappedRequiredDto $dto): array {
+        return array('userName'=>$dto->userName);
+    }
+
 }

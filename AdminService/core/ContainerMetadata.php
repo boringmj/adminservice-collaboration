@@ -9,6 +9,7 @@ use base\Attribute\AutowireMethod;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
 use base\Attribute\Config as ConfigAttribute;
+use base\Attribute\MapFrom as MapFromAttribute;
 use base\Attribute\Source as SourceAttribute;
 use base\ConfigInterface;
 use base\RequestDtoInterface;
@@ -54,7 +55,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=4;
+    private const VERSION=5;
 
     /**
      * 反射缓存
@@ -234,6 +235,7 @@ final class ContainerMetadata {
      *
      * - 只接受具体枚举类; `BackedEnum` / `UnitEnum` / `Enum` 接口与无 backing 枚举直接拒绝
      * - 可变参数构造函数直接拒绝
+     * - 同一构造函数内的字段名映射键不能重复
      *
      * @access private
      * @param class-string $class DTO 类名
@@ -242,12 +244,22 @@ final class ContainerMetadata {
      * @throws Exception 存在不受支持的声明
      */
     private function assertDtoConstructorParams(string $class,array $params): void {
+        $keys=array();
         foreach($params as $meta) {
             if(!empty($meta['is_variadic']))
                 throw new Exception(
                     'Request DTO "'.$class.'" constructor parameter "'.(string)($meta['name']??'').
                     '" must not be variadic.'
                 );
+            $name=(string)($meta['name']??'');
+            $map=(string)($meta['map']??'');
+            $key=$map===''?$name:$map;
+            if(isset($keys[$key]))
+                throw new Exception(
+                    'Request DTO "'.$class.'" constructor parameter "'.$name.
+                    '" maps duplicate request key "'.$key.'".'
+                );
+            $keys[$key]=true;
             foreach((array)($meta['types']??array()) as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
                     continue;
@@ -621,8 +633,31 @@ final class ContainerMetadata {
             'has_default'=>$has_default,
             'default'=>$default,
             'default_object'=>$default_object,
-            'config'=>$this->configMeta($parameter)
+            'config'=>$this->configMeta($parameter),
+            'map'=>$this->mapMeta($parameter)
         );
+    }
+
+    /**
+     * 构建字段名映射元数据
+     *
+     * @access private
+     * @param ReflectionParameter $parameter 参数
+     * @return string 请求键名(空字符串表示使用参数名)
+     * @throws \InvalidArgumentException 注解用于非 DTO 构造函数参数, 或键名无效
+     */
+    private function mapMeta(ReflectionParameter $parameter): string {
+        $attributes=$parameter->getAttributes(MapFromAttribute::class);
+        if($attributes===array())
+            return '';
+        $function=$parameter->getDeclaringFunction();
+        if(!($function instanceof ReflectionMethod)
+            ||!$function->isConstructor()
+            ||!is_subclass_of($function->getDeclaringClass()->getName(),RequestDtoInterface::class))
+            throw new \InvalidArgumentException(
+                'MapFrom is only supported on request DTO constructor parameters.'
+            );
+        return $attributes[0]->newInstance()->getKey();
     }
 
     /**

@@ -16,7 +16,10 @@ use base\ConfigInterface;
 use base\Request;
 use Tests\Fixtures\BaseRefDto;
 use Tests\Fixtures\DtoController;
+use Tests\Fixtures\DuplicateMapDto;
+use Tests\Fixtures\EmptyMapFromDto;
 use Tests\Fixtures\LogStub;
+use Tests\Fixtures\MapFromMethodParam;
 use Tests\Fixtures\OrderStatus;
 use Tests\Fixtures\Priority;
 use Tests\Fixtures\VariadicDto;
@@ -431,6 +434,105 @@ class RequestDtoTest extends TestCase {
 
         $container=$this->container(array('query'=>array('status'=>(string)PHP_INT_MIN)));
         $this->assertSame(PHP_INT_MIN,$this->exec($container,'boundaryEnum')['status']);
+    }
+
+    /**
+     * 测试: 构造参数按 MapFrom 读取请求键
+     *
+     * @access public
+     * @return void
+     */
+    public function testMappedFieldNames(): void {
+        $container=$this->container(array(
+            'query'=>array('user_name'=>'alice','page_no'=>'3')
+        ));
+        $result=$this->exec($container,'mapped');
+        $this->assertSame('alice',$result['userName']);
+        $this->assertSame(3,$result['page']);
+    }
+
+    /**
+     * 测试: 映射后不再读取参数名同名键
+     *
+     * @access public
+     * @return void
+     */
+    public function testMappedFieldIgnoresParameterNameKey(): void {
+        $container=$this->container(array(
+            'query'=>array('userName'=>'alice','page'=>'3')
+        ));
+        $result=$this->exec($container,'mapped');
+        $this->assertSame('',$result['userName']);
+        $this->assertSame(1,$result['page']);
+    }
+
+    /**
+     * 测试: 映射字段缺失时错误键使用 DTO 字段名
+     *
+     * @access public
+     * @return void
+     */
+    public function testMappedRequiredErrorUsesFieldName(): void {
+        $container=$this->container();
+        try {
+            $this->exec($container,'mappedRequired');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('userName',$e->errors());
+            $this->assertSame('字段 "userName" 不能为空',$e->errors()['userName'][0]);
+        }
+    }
+
+    /**
+     * 测试: 空映射键在元数据构建期被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testEmptyMapFromKeyIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('must not be empty');
+        $metadata->constructorParams(EmptyMapFromDto::class);
+    }
+
+    /**
+     * 测试: 重复映射键在元数据构建期被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testDuplicateMapFromKeysAreRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('duplicate request key');
+        $metadata->constructorParams(DuplicateMapDto::class);
+    }
+
+    /**
+     * 测试: 非 DTO 构造函数参数上的 MapFrom 被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testMapFromOutsideDtoConstructorIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $method=new ReflectionMethod(MapFromMethodParam::class,'run');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('only supported on request DTO');
+        $metadata->methodParams($method);
+    }
+
+    /**
+     * 测试: 首尾空白的映射键被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testMapFromWhitespaceKeyIsRejected(): void {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('leading or trailing whitespace');
+        new \base\Attribute\MapFrom(' user_name ');
     }
 
     /**

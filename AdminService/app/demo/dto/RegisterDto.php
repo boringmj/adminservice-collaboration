@@ -19,8 +19,8 @@ final class RegisterDto implements RequestDtoInterface {
      * @param ContactDto $contact 联系人
      */
     public function __construct(
-        public string $username='',
-        public ContactDto $contact=new ContactDto()
+        public ContactDto $contact,
+        public string $username=''
     ) {
     }
 

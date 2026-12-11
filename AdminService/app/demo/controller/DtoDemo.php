@@ -5,10 +5,14 @@ namespace app\demo\controller;
 use app\demo\dto\ContactsDto;
 use app\demo\dto\PaginationDto;
 use app\demo\dto\RegisterDto;
+use app\demo\dto\SceneUserDto;
+use app\demo\dto\SourceDemoDto;
+use app\demo\dto\UploadDemoDto;
 use app\demo\dto\UserProfileDto;
 use app\demo\dto\UserSummaryDto;
 use base\Attribute\Produces;
 use base\Attribute\Route;
+use base\Attribute\Scene;
 use base\Controller;
 
 /**
@@ -18,6 +22,69 @@ use base\Controller;
  * - 响应 DTO 通过 `toArray()` 决定输出字段
  */
 class DtoDemo extends Controller {
+
+    /**
+     * DTO 示例索引
+     *
+     * - 列出可用路由与请求示例
+     *
+     * @access public
+     * @return array<string,mixed>
+     */
+    #[Route('GET','/demo/dto',name:'demo.dto.index')]
+    #[Produces('application/json')]
+    public function index(): array {
+        return array('examples'=>array(
+            array(
+                'method'=>'GET',
+                'path'=>'/demo/dto/echo',
+                'query'=>'page=2&page_size=20&keyword=框架',
+                'feature'=>'字段名映射、规则校验与响应 DTO'
+            ),
+            array(
+                'method'=>'GET',
+                'path'=>'/demo/dto/nested',
+                'query'=>'username=alice&contact[name]=张三&contact[phone]=13800000000',
+                'feature'=>'嵌套请求 DTO 与嵌套规则'
+            ),
+            array(
+                'method'=>'GET',
+                'path'=>'/demo/dto/array',
+                'query'=>'contacts[0][name]=张三&contacts[0][phone]=13800000000',
+                'feature'=>'DTO 数组'
+            ),
+            array(
+                'method'=>'GET',
+                'path'=>'/demo/dto/nested-response',
+                'query'=>'',
+                'feature'=>'嵌套响应 DTO'
+            ),
+            array(
+                'method'=>'POST',
+                'path'=>'/demo/dto/scene/create',
+                'body'=>'{"user_name":"alice","token":"t","status":"open"}',
+                'feature'=>'create 场景与枚举转换'
+            ),
+            array(
+                'method'=>'POST',
+                'path'=>'/demo/dto/scene/update',
+                'body'=>'{"user_name":"alice"}',
+                'feature'=>'update 场景跳过令牌'
+            ),
+            array(
+                'method'=>'POST',
+                'path'=>'/demo/dto/source?from_get=Q',
+                'body'=>'{"from_post":"P"}',
+                'feature'=>'字段级数据区'
+            ),
+            array(
+                'method'=>'POST',
+                'path'=>'/demo/dto/upload',
+                'body'=>'multipart/form-data, 文件字段 file',
+                'feature'=>'上传文件装配'
+            )
+        ));
+    }
 
     /**
      * 回显分页参数
@@ -89,6 +156,77 @@ class DtoDemo extends Controller {
             new UserSummaryDto(1,10,'json'),
             array('a','b')
         );
+    }
+
+    /**
+     * 场景: create
+     *
+     * - 校验用户名、令牌与枚举状态
+     *
+     * @access public
+     * @param SceneUserDto $form 表单参数
+     * @return array<string,mixed>
+     */
+    #[Route('POST','/demo/dto/scene/create',name:'demo.dto.scene.create')]
+    #[Produces('application/json')]
+    public function sceneCreate(#[Scene('create')] SceneUserDto $form): array {
+        return array(
+            'scene'=>'create',
+            'name'=>$form->name,
+            'status'=>$form->status?->value
+        );
+    }
+
+    /**
+     * 场景: update
+     *
+     * - 跳过令牌校验
+     *
+     * @access public
+     * @param SceneUserDto $form 表单参数
+     * @return array<string,mixed>
+     */
+    #[Route('POST','/demo/dto/scene/update',name:'demo.dto.scene.update')]
+    #[Produces('application/json')]
+    public function sceneUpdate(#[Scene('update')] SceneUserDto $form): array {
+        return array(
+            'scene'=>'update',
+            'name'=>$form->name,
+            'status'=>$form->status?->value
+        );
+    }
+
+    /**
+     * 字段级数据区
+     *
+     * - 类级只读查询串, `fromPost` 改读表单体
+     *
+     * @access public
+     * @param SourceDemoDto $form 表单参数
+     * @return array<string,mixed>
+     */
+    #[Route('POST','/demo/dto/source',name:'demo.dto.source')]
+    #[Produces('application/json')]
+    public function source(SourceDemoDto $form): array {
+        return array('fromGet'=>$form->fromGet,'fromPost'=>$form->fromPost);
+    }
+
+    /**
+     * 上传文件
+     *
+     * - 需使用 multipart/form-data, 文件字段名为 file
+     *
+     * @access public
+     * @param UploadDemoDto $form 表单参数
+     * @return array<string,mixed>
+     */
+    #[Route('POST','/demo/dto/upload',name:'demo.dto.upload')]
+    #[Produces('application/json')]
+    public function upload(UploadDemoDto $form): array {
+        $names=array();
+        foreach($form->file as $file)
+            $names[]=$file->getName();
+        return array('count'=>count($form->file),'names'=>$names);
     }
 
 }

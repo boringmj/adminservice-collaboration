@@ -8,8 +8,11 @@ use AdminService\Exception;
 use AdminService\FormValidator;
 use AdminService\Http\ValidationException;
 use AdminService\ReflectionCache;
+use base\AbstractUploadFiles;
+use base\AbstractUploadFilesForm;
 use base\Request;
 use base\RequestDtoInterface;
+use base\RequestDtoSceneValidationInterface;
 use base\RequestDtoValidationInterface;
 use BackedEnum;
 use ReflectionMethod;
@@ -28,6 +31,8 @@ use function enum_exists;
 use function get_debug_type;
 use function implode;
 use function in_array;
+use function is_a;
+use function is_array;
 use function is_int;
 use function is_scalar;
 use function is_string;
@@ -115,18 +120,26 @@ final class RequestDtoHydrator {
      * @param Input|null $input 数据源(null 时读取当前请求)
      * @param string $prefix 字段错误前缀
      * @param int $depth 当前嵌套深度
+     * @param string|null $scene 校验场景(仅顶层)
      * @return object
      * @throws Exception|ValidationException
      */
-    public function hydrate(string $class,?Input $input=null,string $prefix='',int $depth=0): object {
+    public function hydrate(
+        string $class,
+        ?Input $input=null,
+        string $prefix='',
+        int $depth=0,
+        ?string $scene=null
+    ): object {
         $reflection=$this->reflections->getClass($class);
         if(!$reflection->isInstantiable())
             throw new Exception('Request DTO "'.$class.'" is not instantiable.');
         $params=$this->metadata->constructorParams($class);
         $constructor=$reflection->getConstructor();
+        $class_mask=null;
         if($input===null) {
-            $mask=$this->metadata->sourceMask($class)??Request::ALL_PARAM;
-            $input=new RequestInput($this->request,$mask);
+            $class_mask=$this->metadata->sourceMask($class)??Request::ALL_PARAM;
+            $input=new RequestInput($this->request,$class_mask);
         }
         // self / parent 以构造函数声明类为准, 继承而来的构造函数不能按当前 DTO 解析
         $declaring_class=$constructor===null?$class:$constructor->getDeclaringClass()->getName();
@@ -145,7 +158,58 @@ final class RequestDtoHydrator {
             $key=(string)($meta['map']??'');
             if($key==='')
                 $key=$name;
-            $raw=$input->value($key,$sentinel);
+            $upload=$this->uploadKind($types);
+            if($upload!==null) {
+                if(!($input instanceof RequestInput))
+                    throw new Exception('Upload fields are only supported in top-level request DTOs.');
+                $value=$upload==='form'
+                    ?$this->request->files()
+                    :$this->request->files()->getFilesByField($key);
+                if($value===null) {
+                    if(!empty($meta['has_default'])) {
+                        $default=!empty($meta['default_object'])
+                            ?$this->reflectionDefault($constructor,$index)
+                            :$meta['default'];
+                        $values[]=$default;
+                        $data[$name]=self::validationValue($default);
+                    } elseif(!empty($meta['allows_null'])) {
+                        $values[]=null;
+                        $data[$name]=null;
+                    } else {
+                        $errors[$field][]=self::requiredMessage($field);
+                        $missing_fields[]=$name;
+                    }
+                    continue;
+                }
+                if(!$this->arguments->isValidType($value,$types)) {
+                    $errors[$field][]=self::typeMessage($field,$value,$types);
+                    continue;
+                }
+                $count=$this->uploadCount($value);
+                if($count===0&&!empty($meta['has_default'])) {
+                    $default=!empty($meta['default_object'])
+                        ?$this->reflectionDefault($constructor,$index)
+                        :$meta['default'];
+                    $values[]=$default;
+                    $data[$name]=$default instanceof AbstractUploadFiles
+                        ||$default instanceof AbstractUploadFilesForm
+                        ?$this->uploadCount($default)
+                        :self::validationValue($default);
+                    continue;
+                }
+                if($count===0&&!empty($meta['allows_null'])) {
+                    $values[]=null;
+                    $data[$name]=null;
+                    continue;
+                }
+                $values[]=$value;
+                $data[$name]=$count===0?null:$count;
+                continue;
+            }
+            $mask=(int)($meta['source']??$class_mask??Request::ALL_PARAM);
+            $raw=$input instanceof RequestInput
+                ?$input->valueWithMask($key,$mask,$sentinel)
+                :$input->value($key,$sentinel);
             $missing=$raw===$sentinel;
             $data[$name]=$missing?null:self::validationValue($raw);
             if($missing) {
@@ -157,13 +221,17 @@ final class RequestDtoHydrator {
                     $values[]=$default;
                     // 校验看到的是实际生效的默认值, 而不是缺失的 null
                     $data[$name]=self::validationValue($default);
-                    if($default instanceof RequestDtoInterface)
-                        self::mergeErrors($errors,$this->validateObject(
-                            $default::class,
-                            $default,
-                            $field.'.',
-                            $depth+1
-                        ));
+                    if($default instanceof RequestDtoInterface) {
+                        if($depth+1>$this->max_depth)
+                            $errors[$field][]='字段 "'.$field.'" 嵌套层级超过上限';
+                        else
+                            self::mergeErrors($errors,$this->validateObject(
+                                $default::class,
+                                $default,
+                                $field.'.',
+                                $depth+1
+                            ));
+                    }
                     $dto_array=(string)($meta['dto_array']??'');
                     if($dto_array!==''&&is_array($default))
                         self::mergeErrors($errors,$this->validateDtoArrayInstances(
@@ -193,7 +261,7 @@ final class RequestDtoHydrator {
                 $errors[$field][]=$result['error'];
         }
         $this->collectRuleData($class,$input,$sentinel,$data);
-        $this->validate($class,$data,$errors,$missing_fields,$prefix);
+        $this->validate($class,$data,$errors,$missing_fields,$prefix,$scene);
         // 有字段错误时不构造对象, 避免产生部分初始化的 DTO
         if($errors!==array())
             throw $this->validationException($errors);
@@ -235,6 +303,8 @@ final class RequestDtoHydrator {
             if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
                 continue;
             if($value instanceof $type) {
+                if($depth+1>$this->max_depth)
+                    return array('ok'=>false,'error'=>'字段 "'.$name.'" 嵌套层级超过上限');
                 $nested_errors=$this->validateObject($value::class,$value,$name.'.',$depth+1);
                 if($nested_errors!==array())
                     return array('ok'=>false,'errors'=>$nested_errors);
@@ -301,6 +371,10 @@ final class RequestDtoHydrator {
         foreach($value as $index=>$item) {
             $item_field=$field.'.'.$index;
             if($item instanceof $element_class) {
+                if($depth+1>$this->max_depth) {
+                    $errors[$item_field][]='字段 "'.$item_field.'" 嵌套层级超过上限';
+                    continue;
+                }
                 $nested_errors=$this->validateObject($item::class,$item,$item_field.'.',$depth+1);
                 if($nested_errors!==array()) {
                     self::mergeErrors($errors,$nested_errors);
@@ -363,6 +437,44 @@ final class RequestDtoHydrator {
             ));
         }
         return $errors;
+    }
+
+    /**
+     * 判断参数类型是否为上传文件类型
+     *
+     * @access private
+     * @param array<string> $types 已解析的类型列表
+     * @return string|null `form` / `files` / null
+     */
+    private function uploadKind(array $types): ?string {
+        foreach($types as $type) {
+            if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
+                continue;
+            if(class_exists($type)&&is_a($type,AbstractUploadFilesForm::class,true))
+                return 'form';
+            if(class_exists($type)&&is_a($type,AbstractUploadFiles::class,true))
+                return 'files';
+        }
+        return null;
+    }
+
+    /**
+     * 统计上传文件数量
+     *
+     * - 表单类型按全部字段的文件总数统计
+     *
+     * @access private
+     * @param AbstractUploadFiles|AbstractUploadFilesForm $value 上传对象
+     * @return int
+     */
+    private function uploadCount(AbstractUploadFiles|AbstractUploadFilesForm $value): int {
+        if($value instanceof AbstractUploadFilesForm) {
+            $count=0;
+            foreach($value->getFiles() as $files)
+                $count+=$files->count();
+            return $count;
+        }
+        return $value->count();
     }
 
     /**
@@ -467,12 +579,40 @@ final class RequestDtoHydrator {
      * @param array<string,list<string>> $errors 字段错误(追加)
      * @param array<string> $skip_rules 跳过规则校验的字段
      * @param string $prefix 字段错误前缀
+     * @param string|null $scene 校验场景
      * @return void
+     * @throws Exception 场景不受支持或字段缺少规则
      */
-    private function validate(string $class,array $data,array &$errors,array $skip_rules=array(),string $prefix=''): void {
+    private function validate(
+        string $class,
+        array $data,
+        array &$errors,
+        array $skip_rules=array(),
+        string $prefix='',
+        ?string $scene=null
+    ): void {
+        if($scene!==null) {
+            if(!is_subclass_of($class,RequestDtoSceneValidationInterface::class))
+                throw new Exception('Request DTO "'.$class.'" does not support validation scenes.');
+            $scenes=$class::scenes();
+            if(!array_key_exists($scene,$scenes))
+                throw new Exception('Unknown validation scene "'.$scene.'" for request DTO "'.$class.'".');
+        }
         if(!is_subclass_of($class,RequestDtoValidationInterface::class))
             return;
         $rules=$class::rules();
+        if($scene!==null) {
+            if(!is_array($scenes[$scene]))
+                throw new Exception('Scene "'.$scene.'" for request DTO "'.$class.'" must be a list of fields.');
+            $scene_rules=array();
+            foreach($scenes[$scene] as $field) {
+                $field=(string)$field;
+                if(!array_key_exists($field,$rules))
+                    throw new Exception('Scene "'.$scene.'" field "'.$field.'" has no validation rule.');
+                $scene_rules[$field]=$rules[$field];
+            }
+            $rules=$scene_rules;
+        }
         if($skip_rules!==array())
             $rules=array_diff_key($rules,array_flip($skip_rules));
         $validator=new FormValidator($data,$rules,$class::messages());
@@ -524,8 +664,12 @@ final class RequestDtoHydrator {
                 $data[$name]=null;
                 continue;
             }
-            $value=$reflection->getProperty($name)->getValue($object);
-            $data[$name]=self::validationValue($value);
+            $property=$reflection->getProperty($name);
+            $value=$property->isInitialized($object)?$property->getValue($object):null;
+            $data[$name]=$value instanceof AbstractUploadFiles
+                ||$value instanceof AbstractUploadFilesForm
+                ?$this->uploadCount($value)
+                :self::validationValue($value);
             if(is_array($value)) {
                 foreach($value as $index=>$item) {
                     if(!($item instanceof RequestDtoInterface))
@@ -563,8 +707,13 @@ final class RequestDtoHydrator {
                 $field=(string)$field;
                 if(array_key_exists($field,$data))
                     continue;
-                $data[$field]=$reflection->hasProperty($field)
-                    ?self::validationValue($reflection->getProperty($field)->getValue($object))
+                if(!$reflection->hasProperty($field)) {
+                    $data[$field]=null;
+                    continue;
+                }
+                $property=$reflection->getProperty($field);
+                $data[$field]=$property->isInitialized($object)
+                    ?self::validationValue($property->getValue($object))
                     :null;
             }
             $this->validate($class,$data,$errors,array(),$prefix);

@@ -14,7 +14,7 @@ final class DtoArrayBadDefaultDto implements RequestDtoInterface {
      * 构造方法
      *
      * @access public
-     * @param array $items 元素列表
+     * @param array<int,array<string,string>> $items 元素列表
      */
     public function __construct(
         #[DtoArray(DtoArrayItemDto::class)]

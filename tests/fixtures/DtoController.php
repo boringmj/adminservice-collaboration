@@ -2,6 +2,7 @@
 
 namespace Tests\Fixtures;
 
+use base\Attribute\Scene;
 use base\RequestDtoInterface;
 
 /**
@@ -416,6 +417,138 @@ final class DtoController {
      * @return array<string,mixed>
      */
     public function nestedPlain(NestedPlainDefaultDto $dto): array {
+        return array('ok'=>true);
+    }
+
+    /**
+     * 字段级数据区
+     *
+     * @access public
+     * @param FieldSourceDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function fieldSource(FieldSourceDto $dto): array {
+        return array('fromGet'=>$dto->fromGet,'fromPost'=>$dto->fromPost);
+    }
+
+    /**
+     * 字段级 ALL_PARAM 覆盖
+     *
+     * @access public
+     * @param FieldSourceOverrideDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function fieldSourceOverride(FieldSourceOverrideDto $dto): array {
+        return array('queryOnly'=>$dto->queryOnly,'anywhere'=>$dto->anywhere);
+    }
+
+    /**
+     * 嵌套 DTO 的字段级数据区
+     *
+     * @access public
+     * @param NestedSourceParentDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nestedSource(NestedSourceParentDto $dto): array {
+        return array('value'=>$dto->child->value);
+    }
+
+    /**
+     * 场景: create
+     *
+     * @access public
+     * @param SceneDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function sceneCreate(#[Scene('create')] SceneDto $dto): array {
+        return array('name'=>$dto->name);
+    }
+
+    /**
+     * 场景: update
+     *
+     * @access public
+     * @param SceneDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function sceneUpdate(#[Scene('update')] SceneDto $dto): array {
+        return array('name'=>$dto->name);
+    }
+
+    /**
+     * 未知场景
+     *
+     * @access public
+     * @param SceneDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function sceneUnknown(#[Scene('nope')] SceneDto $dto): array {
+        return array('name'=>$dto->name);
+    }
+
+    /**
+     * 不支持场景的 DTO
+     *
+     * @access public
+     * @param QueryFilterDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function sceneNoSupport(#[Scene('create')] QueryFilterDto $dto): array {
+        return array('keyword'=>$dto->keyword);
+    }
+
+    /**
+     * 场景字段缺少规则
+     *
+     * @access public
+     * @param SceneBadRulesDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function sceneBadRules(#[Scene('create')] SceneBadRulesDto $dto): array {
+        return array('name'=>$dto->name);
+    }
+
+    /**
+     * 单字段上传
+     *
+     * @access public
+     * @param UploadDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function upload(UploadDto $dto): array {
+        return array('count'=>count($dto->files));
+    }
+
+    /**
+     * 上传表单
+     *
+     * @access public
+     * @param UploadFormDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function uploadForm(UploadFormDto $dto): array {
+        return array('fields'=>count($dto->form));
+    }
+
+    /**
+     * 可空上传
+     *
+     * @access public
+     * @param NullableUploadDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function uploadNullable(NullableUploadDto $dto): array {
+        return array('null'=>$dto->files===null);
+    }
+
+    /**
+     * 嵌套 DTO 中的上传字段
+     *
+     * @access public
+     * @param NestedUploadParentDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nestedUpload(NestedUploadParentDto $dto): array {
         return array('ok'=>true);
     }
 

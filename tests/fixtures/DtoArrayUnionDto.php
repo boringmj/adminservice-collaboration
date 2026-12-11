@@ -14,7 +14,7 @@ final class DtoArrayUnionDto implements RequestDtoInterface {
      * 构造方法
      *
      * @access public
-     * @param array|string $items 元素列表
+     * @param list<DtoArrayItemDto>|string $items 元素列表
      */
     public function __construct(
         #[DtoArray(DtoArrayItemDto::class)]

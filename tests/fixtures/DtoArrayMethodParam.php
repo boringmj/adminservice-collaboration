@@ -13,8 +13,8 @@ final class DtoArrayMethodParam {
      * 测试方法
      *
      * @access public
-     * @param array $items 元素列表
-     * @return array
+     * @param list<DtoArrayItemDto> $items 元素列表
+     * @return list<DtoArrayItemDto>
      */
     public function run(#[DtoArray(DtoArrayItemDto::class)] array $items=array()): array {
         return $items;

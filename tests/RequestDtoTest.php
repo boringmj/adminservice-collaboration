@@ -17,6 +17,7 @@ use AdminService\ReflectionCache;
 use base\ConfigInterface;
 use base\Request;
 use Tests\Fixtures\BaseRefDto;
+use Tests\Fixtures\CustomUploadDto;
 use Tests\Fixtures\DirectInterfaceParamDto;
 use Tests\Fixtures\DtoArrayBadDefaultDto;
 use Tests\Fixtures\DtoArrayInterfaceItemDto;
@@ -34,11 +35,19 @@ use Tests\Fixtures\NestedInterfaceDto;
 use Tests\Fixtures\NestedUserRuleDto;
 use Tests\Fixtures\OrderStatus;
 use Tests\Fixtures\Priority;
+use Tests\Fixtures\SceneConstructorParamDto;
+use Tests\Fixtures\SceneMethodParam;
+use Tests\Fixtures\SceneRequiredMethod;
+use Tests\Fixtures\SelfUnionDto;
+use Tests\Fixtures\SourceMethodParam;
 use Tests\Fixtures\UnionDtoParamDto;
+use Tests\Fixtures\UploadSourceDto;
+use Tests\Fixtures\UploadUnionDto;
 use Tests\Fixtures\VariadicDto;
 use ReflectionMethod;
 
 use function file_get_contents;
+use function file_put_contents;
 use function ini_set;
 use function is_file;
 use function json_decode;
@@ -59,6 +68,25 @@ class RequestDtoTest extends TestCase {
      */
     protected function setUp(): void {
         load_test_config();
+    }
+
+    /**
+     * 测试临时文件
+     * @var array<int,string>
+     */
+    private array $temp_files=array();
+
+    /**
+     * 每个用例后清理临时文件
+     *
+     * @access protected
+     * @return void
+     */
+    protected function tearDown(): void {
+        foreach($this->temp_files as $file)
+            if(is_file($file))
+                unlink($file);
+        $this->temp_files=array();
     }
 
     /**
@@ -410,6 +438,181 @@ class RequestDtoTest extends TestCase {
 
         $container=$this->container(array('query'=>array('status'=>'closed')));
         $this->assertSame('closed',$this->exec($container,'enumRule')['status']);
+    }
+
+    /**
+     * 测试: 字段级数据区覆盖类级数据区
+     *
+     * @access public
+     * @return void
+     */
+    public function testFieldSourceOverridesClassMask(): void {
+        $request=new HttpRequest(array(
+            'query'=>array('fromGet'=>'Q','fromPost'=>'Q2'),
+            'post'=>array('fromGet'=>'P0','fromPost'=>'P'),
+            'server'=>array()
+        ));
+        $request->setAttribute('fromGet','A');
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $result=$this->exec($container,'fieldSource');
+        $this->assertSame('Q',$result['fromGet']);
+        $this->assertSame('P',$result['fromPost']);
+    }
+
+    /**
+     * 测试: 字段级 ALL_PARAM 覆盖类级限制
+     *
+     * @access public
+     * @return void
+     */
+    public function testFieldSourceAllParamOverridesClassMask(): void {
+        $request=new HttpRequest(array(
+            'query'=>array('queryOnly'=>'Q','anywhere'=>'Q2'),
+            'server'=>array()
+        ));
+        $request->setAttribute('anywhere','A');
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $result=$this->exec($container,'fieldSourceOverride');
+        $this->assertSame('Q',$result['queryOnly']);
+        $this->assertSame('A',$result['anywhere']);
+    }
+
+    /**
+     * 测试: 嵌套 DTO 忽略字段级数据区
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedFieldSourceIsIgnored(): void {
+        $container=$this->container(array(
+            'query'=>array('child'=>array('value'=>'here'))
+        ));
+        $this->assertSame('here',$this->exec($container,'nestedSource')['value']);
+    }
+
+    /**
+     * 测试: 非 DTO 方法参数上的 Source 被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testSourceOnNonDtoMethodParamIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $method=new ReflectionMethod(SourceMethodParam::class,'run');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('only supported');
+        $metadata->methodParams($method);
+    }
+
+    /**
+     * 测试: create 场景校验令牌
+     *
+     * @access public
+     * @return void
+     */
+    public function testSceneCreateRequiresToken(): void {
+        $container=$this->container(array('query'=>array('name'=>'alice')));
+        try {
+            $this->exec($container,'sceneCreate');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('token',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: update 场景跳过令牌
+     *
+     * @access public
+     * @return void
+     */
+    public function testSceneUpdateSkipsToken(): void {
+        $container=$this->container(array('query'=>array('name'=>'alice')));
+        $this->assertSame('alice',$this->exec($container,'sceneUpdate')['name']);
+    }
+
+    /**
+     * 测试: 未知场景抛异常
+     *
+     * @access public
+     * @return void
+     */
+    public function testUnknownSceneThrows(): void {
+        $container=$this->container(array('query'=>array(
+            'name'=>'alice','token'=>'t'
+        )));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('Unknown validation scene');
+        $this->exec($container,'sceneUnknown');
+    }
+
+    /**
+     * 测试: 未实现场景契约的 DTO 拒绝场景选择
+     *
+     * @access public
+     * @return void
+     */
+    public function testSceneWithoutSupportThrows(): void {
+        $container=$this->container();
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('does not support validation scenes');
+        $this->exec($container,'sceneNoSupport');
+    }
+
+    /**
+     * 测试: 场景字段缺少规则抛异常
+     *
+     * @access public
+     * @return void
+     */
+    public function testSceneFieldWithoutRuleThrows(): void {
+        $container=$this->container(array('query'=>array('name'=>'alice')));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('has no validation rule');
+        $this->exec($container,'sceneBadRules');
+    }
+
+    /**
+     * 测试: 场景必须包含必填构造参数
+     *
+     * @access public
+     * @return void
+     */
+    public function testSceneMustIncludeRequiredConstructorParams(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $method=new ReflectionMethod(SceneRequiredMethod::class,'run');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('must include required constructor parameter "token"');
+        $metadata->methodParams($method);
+    }
+
+    /**
+     * 测试: 非 DTO 方法参数上的 Scene 被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testSceneOnNonDtoMethodParamIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $method=new ReflectionMethod(SceneMethodParam::class,'run');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('only supported on request DTO parameters');
+        $metadata->methodParams($method);
+    }
+
+    /**
+     * 测试: 构造函数参数上的 Scene 被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testSceneOnConstructorParamIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('not supported on constructor parameters');
+        $metadata->constructorParams(SceneConstructorParamDto::class);
     }
 
     /**
@@ -842,13 +1045,18 @@ class RequestDtoTest extends TestCase {
      * @return void
      */
     public function testInvalidNestedDepthConfigIsRejected(): void {
-        $container=$this->container(array('query'=>array('child'=>array())));
-        $container->instance(ConfigInterface::class,new Repository(array(
-            'request'=>array('default'=>array('dto'=>array('max_depth'=>0)))
-        )));
-        $this->expectException(Exception::class);
-        $this->expectExceptionMessage('max_depth');
-        $this->exec($container,'nestedDepth');
+        foreach(array(0,true,8.0) as $value) {
+            $container=$this->container(array('query'=>array('child'=>array())));
+            $container->instance(ConfigInterface::class,new Repository(array(
+                'request'=>array('default'=>array('dto'=>array('max_depth'=>$value)))
+            )));
+            try {
+                $this->exec($container,'nestedDepth');
+                $this->fail('应当拒绝非法嵌套深度配置');
+            } catch(Exception $e) {
+                $this->assertStringContainsString('max_depth',$e->getMessage());
+            }
+        }
     }
 
     /**
@@ -1194,6 +1402,32 @@ class RequestDtoTest extends TestCase {
     }
 
     /**
+     * 测试: self 与标量组成联合类型同样被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testSelfUnionDtoParamIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('must not combine');
+        $metadata->constructorParams(SelfUnionDto::class);
+    }
+
+    /**
+     * 测试: 自定义上传文件集合类型被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testCustomUploadSubclassIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('must use AbstractUploadFiles');
+        $metadata->constructorParams(CustomUploadDto::class);
+    }
+
+    /**
      * 测试: DtoArray 元素不能是接口
      *
      * @access public
@@ -1218,6 +1452,103 @@ class RequestDtoTest extends TestCase {
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('only supported');
         $metadata->methodParams($method);
+    }
+
+    /**
+     * 测试: 单字段上传文件装配
+     *
+     * @access public
+     * @return void
+     */
+    public function testUploadFieldHydrates(): void {
+        $container=$this->container();
+        $container->instance(Request::class,$this->uploadRequest(array('files'=>'abc')));
+        $this->assertSame(1,$this->exec($container,'upload')['count']);
+    }
+
+    /**
+     * 测试: 上传文件的规则按文件数量校验
+     *
+     * @access public
+     * @return void
+     */
+    public function testUploadFieldRequired(): void {
+        $container=$this->container();
+        $container->instance(Request::class,$this->uploadRequest(array()));
+        try {
+            $this->exec($container,'upload');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('files',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: 上传表单装配
+     *
+     * @access public
+     * @return void
+     */
+    public function testUploadFormHydrates(): void {
+        $container=$this->container();
+        $container->instance(Request::class,$this->uploadRequest(array(
+            'avatar'=>'a',
+            'document'=>'b'
+        )));
+        $this->assertSame(2,$this->exec($container,'uploadForm')['fields']);
+    }
+
+    /**
+     * 测试: 可空上传缺文件时为 null
+     *
+     * @access public
+     * @return void
+     */
+    public function testNullableUploadMissingIsNull(): void {
+        $container=$this->container();
+        $container->instance(Request::class,$this->uploadRequest(array()));
+        $this->assertTrue($this->exec($container,'uploadNullable')['null']);
+    }
+
+    /**
+     * 测试: 嵌套 DTO 中不允许上传字段
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedUploadIsRejected(): void {
+        $container=$this->container(array(
+            'query'=>array('child'=>array())
+        ));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('top-level');
+        $this->exec($container,'nestedUpload');
+    }
+
+    /**
+     * 测试: 上传类型不能与其他类型组成联合类型
+     *
+     * @access public
+     * @return void
+     */
+    public function testUploadUnionIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('must not combine an upload type');
+        $metadata->constructorParams(UploadUnionDto::class);
+    }
+
+    /**
+     * 测试: 上传字段不允许参数级数据区
+     *
+     * @access public
+     * @return void
+     */
+    public function testUploadWithParamSourceIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('parameter-level Source');
+        $metadata->constructorParams(UploadSourceDto::class);
     }
 
     /**
@@ -1469,6 +1800,34 @@ class RequestDtoTest extends TestCase {
                 unlink($tmp);
             load_test_config();
         }
+    }
+
+    /**
+     * 构造带上传文件的请求
+     *
+     * @access private
+     * @param array<string,string> $fields 字段名 => 文件内容
+     * @return HttpRequest
+     */
+    private function uploadRequest(array $fields): HttpRequest {
+        $files=array();
+        foreach($fields as $field=>$content) {
+            $source=tempnam(sys_get_temp_dir(),'dto_upload_');
+            file_put_contents($source,$content);
+            $this->temp_files[]=$source;
+            $files[(string)$field]=array(
+                'name'=>$field.'.txt',
+                'type'=>'text/plain',
+                'size'=>strlen($content),
+                'tmp_name'=>$source,
+                'error'=>UPLOAD_ERR_OK
+            );
+        }
+        return new HttpRequest(array(
+            'files'=>$files,
+            'trustedFiles'=>true,
+            'server'=>array()
+        ));
     }
 
     /**

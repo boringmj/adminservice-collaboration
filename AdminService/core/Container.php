@@ -5,6 +5,7 @@ namespace AdminService;
 use Closure;
 use ReflectionClass;
 use ReflectionParameter;
+use base\Attribute\Scene as SceneAttribute;
 use base\ConfigInterface;
 use base\ExecutionFlow;
 use base\Request;
@@ -19,16 +20,15 @@ use function array_key_exists;
 use function array_key_last;
 use function array_pop;
 use function class_exists;
-use function filter_var;
 use function implode;
 use function in_array;
 use function interface_exists;
 use function is_array;
+use function is_int;
 use function is_object;
 use function is_string;
 use function is_subclass_of;
-
-use const FILTER_VALIDATE_INT;
+use function preg_match;
 
 /**
  * 容器实现
@@ -285,7 +285,7 @@ final class Container implements \base\Container {
             return null;
         });
         // 请求 DTO 装配: 形参类型实现 `base\RequestDtoInterface` 时从当前请求数据构造, 不再走自动装配
-        $this->arguments->setDtoResolver(function(array $types): ?object {
+        $this->arguments->setDtoResolver(function(array $types,?ReflectionParameter $param=null): ?object {
             foreach($types as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed')
                     continue;
@@ -306,20 +306,29 @@ final class Container implements \base\Container {
                 $raw_depth=$config instanceof ConfigInterface
                     ?$config->get('request.default.dto.max_depth',8)
                     :8;
-                $max_depth=filter_var($raw_depth,FILTER_VALIDATE_INT,array(
-                    'options'=>array('min_range'=>1)
-                ));
-                if($max_depth===false)
+                if(is_int($raw_depth))
+                    $max_depth=$raw_depth;
+                elseif(is_string($raw_depth)&&preg_match('/^\d+$/',$raw_depth)===1)
+                    $max_depth=(int)$raw_depth;
+                else
+                    $max_depth=null;
+                if($max_depth===null||$max_depth<1)
                     throw new Exception(
                         'Config "request.default.dto.max_depth" must be an integer greater than or equal to 1.'
                     );
+                $scene=null;
+                if($param!==null) {
+                    $attributes=$param->getAttributes(SceneAttribute::class);
+                    if($attributes!==array())
+                        $scene=$attributes[0]->newInstance()->getName();
+                }
                 return (new RequestDtoHydrator(
                     $request,
                     $this->arguments,
                     $this->metadata,
                     $this->reflections,
                     $max_depth
-                ))->hydrate($dto_class);
+                ))->hydrate($dto_class,null,'',0,$scene);
             }
             return null;
         });

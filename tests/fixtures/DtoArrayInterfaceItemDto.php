@@ -14,7 +14,7 @@ final class DtoArrayInterfaceItemDto implements RequestDtoInterface {
      * 构造方法
      *
      * @access public
-     * @param array $items 元素列表
+     * @param list<UserDtoInterface> $items 元素列表
      */
     public function __construct(
         #[DtoArray(UserDtoInterface::class)]

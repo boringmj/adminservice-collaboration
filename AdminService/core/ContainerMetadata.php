@@ -11,9 +11,13 @@ use base\Attribute\AutowireSetter;
 use base\Attribute\Config as ConfigAttribute;
 use base\Attribute\DtoArray as DtoArrayAttribute;
 use base\Attribute\MapFrom as MapFromAttribute;
+use base\Attribute\Scene as SceneAttribute;
 use base\Attribute\Source as SourceAttribute;
+use base\AbstractUploadFiles;
+use base\AbstractUploadFilesForm;
 use base\ConfigInterface;
 use base\RequestDtoInterface;
+use base\RequestDtoSceneValidationInterface;
 use BackedEnum;
 use Closure;
 use ReflectionClass;
@@ -22,6 +26,7 @@ use ReflectionMethod;
 use ReflectionParameter;
 use ReflectionProperty;
 
+use function array_flip;
 use function array_key_exists;
 use function array_map;
 use function array_unique;
@@ -31,6 +36,7 @@ use function count;
 use function enum_exists;
 use function explode;
 use function interface_exists;
+use function is_a;
 use function is_array;
 use function is_object;
 use function is_resource;
@@ -57,7 +63,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=6;
+    private const VERSION=8;
 
     /**
      * 反射缓存
@@ -293,17 +299,53 @@ final class ContainerMetadata {
             }
             $value_types=array();
             $dto_types=array();
+            $upload_types=array();
             foreach((array)($meta['types']??array()) as $type) {
                 if(!is_string($type)||$type===''||$type==='NULL'||$type==='mixed'||$type==='object')
                     continue;
-                $value_types[]=$type;
-                if(class_exists($type)&&is_subclass_of($type,RequestDtoInterface::class))
-                    $dto_types[]=$type;
+                $resolved=$type;
+                if($type==='self'||$type==='static') {
+                    $resolved=$class;
+                } elseif($type==='parent') {
+                    $parent=(new ReflectionClass($class))->getParentClass();
+                    if($parent!==false)
+                        $resolved=$parent->getName();
+                }
+                $value_types[]=$resolved;
+                if(class_exists($resolved)&&is_subclass_of($resolved,RequestDtoInterface::class))
+                    $dto_types[]=$resolved;
+                if(class_exists($resolved)
+                    &&(is_a($resolved,AbstractUploadFiles::class,true)
+                        ||is_a($resolved,AbstractUploadFilesForm::class,true)))
+                    $upload_types[]=$resolved;
             }
             if($dto_types!==array()&&count($value_types)>1)
                 throw new Exception(
                     'Request DTO "'.$class.'" parameter "'.$name.
                     '" must not combine a nested DTO with other types.'
+                );
+            if($upload_types!==array()&&count($value_types)>1)
+                throw new Exception(
+                    'Request DTO "'.$class.'" parameter "'.$name.
+                    '" must not combine an upload type with other types.'
+                );
+            $allowed_upload=array(
+                AbstractUploadFiles::class,
+                AbstractUploadFilesForm::class,
+                UploadFiles::class,
+                UploadFilesForm::class
+            );
+            foreach($upload_types as $upload_type)
+                if(!in_array($upload_type,$allowed_upload,true))
+                    throw new Exception(
+                        'Request DTO "'.$class.'" parameter "'.$name.
+                        '" must use AbstractUploadFiles, AbstractUploadFilesForm, '.
+                        'AdminService\UploadFiles or AdminService\UploadFilesForm.'
+                    );
+            if($upload_types!==array()&&($meta['source']??null)!==null)
+                throw new Exception(
+                    'Request DTO "'.$class.'" parameter "'.$name.
+                    '" must not use a parameter-level Source with an upload type.'
                 );
             foreach((array)($meta['types']??array()) as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
@@ -727,7 +769,9 @@ final class ContainerMetadata {
             'default_object'=>$default_object,
             'config'=>$this->configMeta($parameter),
             'map'=>$this->mapMeta($parameter),
-            'dto_array'=>$dto_array
+            'dto_array'=>$dto_array,
+            'source'=>$this->paramSourceMeta($parameter),
+            'scene'=>$this->sceneMeta($parameter)
         );
     }
 
@@ -745,6 +789,76 @@ final class ContainerMetadata {
             return '';
         $this->assertDtoConstructorParameter($parameter,'MapFrom');
         return $attributes[0]->newInstance()->getKey();
+    }
+
+    /**
+     * 构建构造参数的数据区元数据
+     *
+     * @access private
+     * @param ReflectionParameter $parameter 参数
+     * @return int|null 位掩码(null 表示沿用类级声明)
+     * @throws \InvalidArgumentException 注解用于非 DTO 构造函数参数
+     */
+    private function paramSourceMeta(ReflectionParameter $parameter): ?int {
+        $attributes=$parameter->getAttributes(SourceAttribute::class);
+        if($attributes===array())
+            return null;
+        $this->assertDtoConstructorParameter($parameter,'Source');
+        return $attributes[0]->newInstance()->getMask();
+    }
+
+    /**
+     * 构建校验场景元数据
+     *
+     * @access private
+     * @param ReflectionParameter $parameter 参数
+     * @return string 场景名(空字符串表示未声明)
+     * @throws \InvalidArgumentException 注解用于非 DTO 形参
+     */
+    private function sceneMeta(ReflectionParameter $parameter): string {
+        $attributes=$parameter->getAttributes(SceneAttribute::class);
+        if($attributes===array())
+            return '';
+        $function=$parameter->getDeclaringFunction();
+        if($function instanceof ReflectionMethod&&$function->isConstructor())
+            throw new \InvalidArgumentException('Scene is not supported on constructor parameters.');
+        $dto_class=null;
+        foreach(explode('|',(string)$parameter->getType()) as $type) {
+            $type=ltrim($type,'?\\');
+            if($type===''||$type==='NULL'||$type==='null'||$type==='mixed'||$type==='object')
+                continue;
+            if(class_exists($type)&&is_subclass_of($type,RequestDtoInterface::class)) {
+                $dto_class=$type;
+                break;
+            }
+            if(interface_exists($type)
+                &&($type===RequestDtoInterface::class||is_subclass_of($type,RequestDtoInterface::class))) {
+                $dto_class=$type;
+                break;
+            }
+        }
+        if($dto_class===null)
+            throw new \InvalidArgumentException('Scene is only supported on request DTO parameters.');
+        $scene=$attributes[0]->newInstance()->getName();
+        if(is_subclass_of($dto_class,RequestDtoSceneValidationInterface::class)) {
+            $scenes=$dto_class::scenes();
+            if(isset($scenes[$scene])&&is_array($scenes[$scene])) {
+                $fields=array_flip($scenes[$scene]);
+                $constructor=$this->reflections->getClass($dto_class)->getConstructor();
+                if($constructor!==null) {
+                    foreach($constructor->getParameters() as $param) {
+                        if($param->isOptional()||$param->allowsNull())
+                            continue;
+                        if(!isset($fields[$param->getName()]))
+                            throw new \InvalidArgumentException(
+                                'Scene "'.$scene.'" for request DTO "'.$dto_class.
+                                '" must include required constructor parameter "'.$param->getName().'".'
+                            );
+                    }
+                }
+            }
+        }
+        return $scene;
     }
 
     /**

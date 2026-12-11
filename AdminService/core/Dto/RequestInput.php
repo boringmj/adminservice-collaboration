@@ -47,4 +47,17 @@ final class RequestInput implements Input {
         return $this->request->param($key,$this->mask,$default);
     }
 
+    /**
+     * 按指定数据区读取字段值
+     *
+     * @access public
+     * @param string $key 字段名
+     * @param int $mask 数据区位掩码
+     * @param mixed $default 缺键时的返回值
+     * @return mixed
+     */
+    public function valueWithMask(string $key,int $mask,mixed $default): mixed {
+        return $this->request->param($key,$mask,$default);
+    }
+
 }

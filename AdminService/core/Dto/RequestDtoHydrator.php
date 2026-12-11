@@ -29,10 +29,6 @@ use function is_int;
 use function is_scalar;
 use function is_string;
 use function is_subclass_of;
-use function ltrim;
-use function preg_match;
-use function substr;
-use function trim;
 use function var_export;
 
 /**
@@ -231,7 +227,7 @@ final class RequestDtoHydrator {
         $backing=(string)(new \ReflectionEnum($enum_class))->getBackingType();
         if($backing==='int') {
             if(is_string($value)) {
-                $int=self::intFromString($value);
+                $int=$this->arguments->intFromString($value);
                 if($int===null)
                     return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
                 $value=$int;
@@ -247,31 +243,6 @@ final class RequestDtoHydrator {
         if($case===null)
             return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
         return array('ok'=>true,'value'=>$case);
-    }
-
-    /**
-     * 将整数字符串转为 int
-     *
-     * - 超出 int 范围的字符串返回 null, 不做夹取
-     *
-     * @access private
-     * @param string $value 整数字符串
-     * @return int|null
-     */
-    private static function intFromString(string $value): ?int {
-        $value=trim($value);
-        if(preg_match('/^[+-]?\d+$/',$value)!==1)
-            return null;
-        $int=(int)$value;
-        $negative=$value[0]==='-';
-        $digits=$negative?substr($value,1):$value;
-        if($digits!==''&&$digits[0]==='+')
-            $digits=substr($digits,1);
-        $digits=ltrim($digits,'0');
-        if($digits==='')
-            $digits='0';
-        $canonical=($negative&&$digits!=='0'?'-':'').$digits;
-        return (string)$int===$canonical?$int:null;
     }
 
     /**
@@ -324,7 +295,7 @@ final class RequestDtoHydrator {
             if(array_key_exists($field,$data))
                 continue;
             $raw=$this->request->param($field,$mask,$sentinel);
-            $data[$field]=$raw===$sentinel?null:$raw;
+            $data[$field]=$raw===$sentinel?null:self::validationValue($raw);
         }
     }
 

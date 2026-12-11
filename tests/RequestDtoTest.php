@@ -536,6 +536,55 @@ class RequestDtoTest extends TestCase {
     }
 
     /**
+     * 测试: 规则字段的枚举值按 backing 值参与校验
+     *
+     * @access public
+     * @return void
+     */
+    public function testRuleFieldEnumUsesBackingValueInValidation(): void {
+        $request=new HttpRequest(array('server'=>array()));
+        $request->setAttribute('status',OrderStatus::Open);
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $this->assertSame('',$this->exec($container,'ruleEnum')['name']);
+
+        $request=new HttpRequest(array('server'=>array()));
+        $request->setAttribute('status','nope');
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        try {
+            $this->exec($container,'ruleEnum');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('status',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: 标量整数字段拒绝越界数字字符串
+     *
+     * @access public
+     * @return void
+     */
+    public function testScalarIntOutOfRangeIsRejected(): void {
+        $container=$this->container(array(
+            'query'=>array('page'=>(string)PHP_INT_MAX.'0')
+        ));
+        try {
+            $this->exec($container,'scalarInt');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('page',$e->errors());
+            $this->assertStringContainsString('类型无效',$e->errors()['page'][0]);
+        }
+
+        $container=$this->container(array(
+            'query'=>array('page'=>(string)PHP_INT_MAX)
+        ));
+        $this->assertSame(PHP_INT_MAX,$this->exec($container,'scalarInt')['page']);
+    }
+
+    /**
      * 测试: 缓存预热拒绝不受支持的 DTO 参数类型
      *
      * @access public

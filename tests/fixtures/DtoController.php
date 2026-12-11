@@ -234,4 +234,26 @@ final class DtoController {
         return array('userName'=>$dto->userName);
     }
 
+    /**
+     * 规则字段来自属性区
+     *
+     * @access public
+     * @param RuleEnumDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function ruleEnum(RuleEnumDto $dto): array {
+        return array('name'=>$dto->name);
+    }
+
+    /**
+     * 标量整数字段
+     *
+     * @access public
+     * @param ScalarIntDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function scalarInt(ScalarIntDto $dto): array {
+        return array('page'=>$dto->page);
+    }
+
 }

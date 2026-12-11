@@ -28,8 +28,10 @@ use function is_int;
 use function is_iterable;
 use function is_numeric;
 use function is_string;
+use function ltrim;
 use function preg_match;
 use function str_replace;
+use function substr;
 use function trim;
 
 /**
@@ -351,6 +353,15 @@ final class ArgumentResolver implements ArgumentResolverInterface {
         // 标量弱类型兼容(对齐 PHP 非严格模式,反射调用默认是严格类型)
         // 注意: $types 为 getStandardTypes() 标准化后的 gettype() 风格(integer/double/boolean)
         if($this->enable_param_cast) {
+            // 整数目标拒绝超出 int 范围的整数字符串, 避免静默夹取;
+            // 存在 string/double/boolean 成员时交给联合类型处理
+            if(in_array('integer',$types,true)
+                &&!in_array('double',$types,true)
+                &&!in_array('string',$types,true)
+                &&!in_array('boolean',$types,true)
+                &&is_string($arg)&&is_numeric($arg)
+                &&preg_match('/^[+-]?\d+$/',trim($arg))===1)
+                return $this->intFromString($arg)!==null;
             // 数字字符串 → int/float
             if((in_array('integer',$types,true)||in_array('double',$types,true))&&is_numeric($arg))
                 return true;
@@ -418,10 +429,26 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             if(is_numeric($value)) {
                 $hasInt=in_array('integer',$types,true);
                 $hasFloat=in_array('double',$types,true);
-                if($hasInt&&$hasFloat)
-                    return preg_match('/^[+-]?\d+$/',trim($value))===1?(int)$value:(float)$value;
-                if($hasInt)
-                    return (int)$value;
+                $integer_like=preg_match('/^[+-]?\d+$/',trim($value))===1;
+                if($hasInt&&$hasFloat) {
+                    if(!$integer_like)
+                        return (float)$value;
+                    $int=$this->intFromString($value);
+                    return $int!==null?$int:(float)$value;
+                }
+                if($hasInt) {
+                    if(!$integer_like)
+                        return (int)$value;
+                    $int=$this->intFromString($value);
+                    if($int!==null)
+                        return $int;
+                    // 越界值: 联合类型有其他成员时交给其他成员, 否则报错
+                    if(in_array('string',$types,true))
+                        return $value;
+                    if(in_array('boolean',$types,true))
+                        return (bool)$value;
+                    throw new Exception('Numeric value "'.$value.'" is out of int range.');
+                }
                 if($hasFloat)
                     return (float)$value;
             }
@@ -453,6 +480,31 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 return (float)$value;
         }
         return $value;
+    }
+
+    /**
+     * 将整数字符串转为 int
+     *
+     * - 超出 int 范围的字符串返回 null, 不做夹取
+     *
+     * @access public
+     * @param string $value 整数字符串
+     * @return int|null
+     */
+    public function intFromString(string $value): ?int {
+        $value=trim($value);
+        if(preg_match('/^[+-]?\d+$/',$value)!==1)
+            return null;
+        $int=(int)$value;
+        $negative=$value[0]==='-';
+        $digits=$negative?substr($value,1):$value;
+        if($digits!==''&&$digits[0]==='+')
+            $digits=substr($digits,1);
+        $digits=ltrim($digits,'0');
+        if($digits==='')
+            $digits='0';
+        $canonical=($negative&&$digits!=='0'?'-':'').$digits;
+        return (string)$int===$canonical?$int:null;
     }
 
     /**

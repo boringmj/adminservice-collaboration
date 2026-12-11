@@ -176,6 +176,38 @@ class ParamCastTest extends TestCase {
     }
 
     /**
+     * 测试越界整数字符串不被夹取为 int
+     *
+     * @access public
+     * @return void
+     */
+    public function testIntOutOfRangeStringIsRejected(): void {
+        $target=new ParamCastTarget();
+        foreach(array((string)PHP_INT_MAX.'0','-'.(string)PHP_INT_MAX.'0') as $value) {
+            try {
+                App::exec_class_function($target,'toInt',array('x'=>$value));
+                $this->fail('应当拒绝越界整数: '.$value);
+            } catch(Exception $e) {
+                $this->assertInstanceOf(Exception::class,$e);
+            }
+        }
+    }
+
+    /**
+     * 测试 int|float 联合类型的越界整数字符串转 float
+     *
+     * @access public
+     * @return void
+     */
+    public function testIntFloatUnionOutOfRangeStringBecomesFloat(): void {
+        $target=new ParamCastTarget();
+        $value=(string)PHP_INT_MAX.'0';
+        $this->assertSame((float)$value,App::exec_class_function($target,'unionIntFloat',array(
+            'x'=>$value
+        )));
+    }
+
+    /**
      * 测试 int|float 联合类型优先保持 PHP 弱类型语义
      *
      * - 整数字符串应转 int

@@ -234,6 +234,7 @@ final class ContainerMetadata {
      * 校验请求 DTO 构造参数类型
      *
      * - 只接受具体枚举类; `BackedEnum` / `UnitEnum` / `Enum` 接口与无 backing 枚举直接拒绝
+     * - 嵌套 DTO 参数必须是具体且可实例化的类
      * - 可变参数构造函数直接拒绝
      * - 同一构造函数内的字段名映射键不能重复
      *
@@ -268,6 +269,18 @@ final class ContainerMetadata {
                     throw new Exception(
                         'Request DTO "'.$class.'" parameter "'.(string)($meta['name']??'').
                         '" must use a concrete BackedEnum, "'.$type.'" is not supported.'
+                    );
+                if(interface_exists($type)
+                    &&($type===RequestDtoInterface::class||is_subclass_of($type,RequestDtoInterface::class)))
+                    throw new Exception(
+                        'Request DTO "'.$class.'" parameter "'.$name.
+                        '" must use a concrete Request DTO class, "'.$type.'" is an interface.'
+                    );
+                if(class_exists($type)&&is_subclass_of($type,RequestDtoInterface::class)
+                    &&!(new ReflectionClass($type))->isInstantiable())
+                    throw new Exception(
+                        'Request DTO "'.$class.'" parameter "'.$name.
+                        '" must use an instantiable Request DTO class, "'.$type.'" is not instantiable.'
                     );
             }
         }
@@ -409,20 +422,30 @@ final class ContainerMetadata {
      * 预热参数类型中的请求 DTO 构造元数据
      *
      * - 由路由方法参数发现 DTO 类型, 使不受支持的声明在构建缓存时暴露
+     * - 递归预热嵌套 DTO, 用已访问集合避免自引用重复
      *
      * @access private
      * @param array<array<string,mixed>> $params 参数描述符
+     * @param array<class-string,true>|null $seen 已访问的 DTO 类名
      * @return void
      * @throws Exception 请求 DTO 声明不受支持
      */
-    private function warmDtoTypes(array $params): void {
+    private function warmDtoTypes(array $params,?array &$seen=null): void {
+        if($seen===null)
+            $seen=array();
         foreach($params as $meta) {
             foreach((array)($meta['types']??array()) as $type) {
                 if(!is_string($type)||$type===''||$type==='NULL'||$type==='mixed'||$type==='object')
                     continue;
                 if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
                     continue;
+                if(isset($seen[$type]))
+                    continue;
+                $seen[$type]=true;
                 $this->constructorParams($type);
+                $constructor=$this->reflections->getClass($type)->getConstructor();
+                if($constructor!==null)
+                    $this->warmDtoTypes($this->methodParams($constructor),$seen);
             }
         }
     }

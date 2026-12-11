@@ -19,6 +19,7 @@ use function array_key_exists;
 use function array_key_last;
 use function array_pop;
 use function class_exists;
+use function filter_var;
 use function implode;
 use function in_array;
 use function interface_exists;
@@ -26,6 +27,8 @@ use function is_array;
 use function is_object;
 use function is_string;
 use function is_subclass_of;
+
+use const FILTER_VALIDATE_INT;
 
 /**
  * 容器实现
@@ -288,7 +291,7 @@ final class Container implements \base\Container {
                     continue;
                 // 接口不能直接装配: 明确拒绝, 避免回落到容器自动装配后绕过请求数据
                 if(interface_exists($type)) {
-                    if(is_subclass_of($type,RequestDtoInterface::class))
+                    if($type===RequestDtoInterface::class||is_subclass_of($type,RequestDtoInterface::class))
                         throw new Exception('Request DTO "'.(string)$type.'" must be a concrete class.');
                     continue;
                 }
@@ -299,8 +302,24 @@ final class Container implements \base\Container {
                 $request=$this->getBoundInstance(array(Request::class));
                 if(!$request instanceof Request)
                     throw new Exception('Request DTO "'.$dto_class.'" requires an active request.');
-                return (new RequestDtoHydrator($request,$this->arguments,$this->metadata,$this->reflections))
-                    ->hydrate($dto_class);
+                $config=$this->getBoundInstance(array(ConfigInterface::class));
+                $raw_depth=$config instanceof ConfigInterface
+                    ?$config->get('request.default.dto.max_depth',8)
+                    :8;
+                $max_depth=filter_var($raw_depth,FILTER_VALIDATE_INT,array(
+                    'options'=>array('min_range'=>1)
+                ));
+                if($max_depth===false)
+                    throw new Exception(
+                        'Config "request.default.dto.max_depth" must be an integer greater than or equal to 1.'
+                    );
+                return (new RequestDtoHydrator(
+                    $request,
+                    $this->arguments,
+                    $this->metadata,
+                    $this->reflections,
+                    $max_depth
+                ))->hydrate($dto_class);
             }
             return null;
         });

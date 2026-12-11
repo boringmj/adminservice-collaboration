@@ -4,9 +4,11 @@ namespace Tests;
 
 use PHPUnit\Framework\TestCase;
 
+use AdminService\ArgumentResolver;
 use AdminService\Config\Repository;
 use AdminService\Container;
 use AdminService\ContainerMetadata;
+use AdminService\Dto\RequestDtoHydrator;
 use AdminService\Error;
 use AdminService\Exception;
 use AdminService\Http\ValidationException;
@@ -15,11 +17,14 @@ use AdminService\ReflectionCache;
 use base\ConfigInterface;
 use base\Request;
 use Tests\Fixtures\BaseRefDto;
+use Tests\Fixtures\DirectInterfaceParamDto;
 use Tests\Fixtures\DtoController;
 use Tests\Fixtures\DuplicateMapDto;
 use Tests\Fixtures\EmptyMapFromDto;
 use Tests\Fixtures\LogStub;
 use Tests\Fixtures\MapFromMethodParam;
+use Tests\Fixtures\NestedInterfaceDto;
+use Tests\Fixtures\NestedUserRuleDto;
 use Tests\Fixtures\OrderStatus;
 use Tests\Fixtures\Priority;
 use Tests\Fixtures\VariadicDto;
@@ -567,21 +572,298 @@ class RequestDtoTest extends TestCase {
      * @return void
      */
     public function testScalarIntOutOfRangeIsRejected(): void {
-        $container=$this->container(array(
-            'query'=>array('page'=>(string)PHP_INT_MAX.'0')
-        ));
-        try {
-            $this->exec($container,'scalarInt');
-            $this->fail('应当抛出校验异常');
-        } catch(ValidationException $e) {
-            $this->assertArrayHasKey('page',$e->errors());
-            $this->assertStringContainsString('类型无效',$e->errors()['page'][0]);
+        foreach(array(
+            (string)PHP_INT_MAX.'0',
+            '-'.(string)PHP_INT_MAX.'0',
+            '9.3e18',
+            '1e400'
+        ) as $value) {
+            $container=$this->container(array('query'=>array('page'=>$value)));
+            try {
+                $this->exec($container,'scalarInt');
+                $this->fail('应当抛出校验异常: '.$value);
+            } catch(ValidationException $e) {
+                $this->assertArrayHasKey('page',$e->errors());
+                $this->assertStringContainsString('类型无效',$e->errors()['page'][0]);
+            }
         }
 
         $container=$this->container(array(
             'query'=>array('page'=>(string)PHP_INT_MAX)
         ));
         $this->assertSame(PHP_INT_MAX,$this->exec($container,'scalarInt')['page']);
+    }
+
+    /**
+     * 测试: 嵌套 DTO 按子数组装配并支持映射
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedDtoHydratesFromSubArray(): void {
+        $container=$this->container(array('query'=>array(
+            'uuid'=>'u1',
+            'user'=>array('user_name'=>'alice','id'=>'3')
+        )));
+        $result=$this->exec($container,'nested');
+        $this->assertSame('u1',$result['uuid']);
+        $this->assertSame('alice',$result['name']);
+        $this->assertSame(3,$result['id']);
+    }
+
+    /**
+     * 测试: JSON 请求体中的嵌套对象参与装配
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedDtoHydratesFromJson(): void {
+        $request=new HttpRequest(array(
+            'headers'=>array('Content-Type'=>'application/json'),
+            'rawInput'=>'{"uuid":"u2","user":{"user_name":"bob","id":4}}',
+            'server'=>array()
+        ));
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $result=$this->exec($container,'nested');
+        $this->assertSame('u2',$result['uuid']);
+        $this->assertSame('bob',$result['name']);
+        $this->assertSame(4,$result['id']);
+    }
+
+    /**
+     * 测试: 嵌套对象缺失时产生父字段错误
+     *
+     * @access public
+     * @return void
+     */
+    public function testMissingNestedObjectProducesParentError(): void {
+        $container=$this->container();
+        try {
+            $this->exec($container,'nestedRequired');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('user',$e->errors());
+            $this->assertSame('字段 "user" 不能为空',$e->errors()['user'][0]);
+        }
+    }
+
+    /**
+     * 测试: 嵌套子对象的值不是数组时产生类型错误
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedObjectRequiresArrayValue(): void {
+        foreach(array('alice',array('alice')) as $value) {
+            $container=$this->container(array('query'=>array('user'=>$value)));
+            try {
+                $this->exec($container,'nestedRequired');
+                $this->fail('应当抛出校验异常');
+            } catch(ValidationException $e) {
+                $this->assertArrayHasKey('user',$e->errors());
+                $this->assertStringContainsString('类型无效',$e->errors()['user'][0]);
+            }
+        }
+    }
+
+    /**
+     * 测试: 嵌套 DTO 的规则错误带父字段前缀
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedRulesUsePrefixedErrorKeys(): void {
+        $container=$this->container(array('query'=>array(
+            'user'=>array('name'=>'a')
+        )));
+        try {
+            $this->exec($container,'nestedRule');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('user.name',$e->errors());
+            $this->assertArrayHasKey('user.token',$e->errors());
+        }
+
+        $container=$this->container(array('query'=>array(
+            'user'=>array('name'=>'alice','token'=>'t')
+        )));
+        $this->assertSame('alice',$this->exec($container,'nestedRule')['name']);
+    }
+
+    /**
+     * 测试: 可空嵌套 DTO 接受缺键与显式 null
+     *
+     * @access public
+     * @return void
+     */
+    public function testNullableNestedDtoAcceptsNull(): void {
+        $container=$this->container();
+        $this->assertNull($this->exec($container,'nestedNullable')['name']);
+
+        $container=$this->container(array('query'=>array('user'=>null)));
+        $this->assertNull($this->exec($container,'nestedNullable')['name']);
+    }
+
+    /**
+     * 测试: 嵌套默认对象同样执行子 DTO 规则
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedDefaultObjectRulesAreValidated(): void {
+        $container=$this->container();
+        try {
+            $this->exec($container,'nestedDefaultRule');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('user.name',$e->errors());
+            $this->assertArrayHasKey('user.token',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: 直接传入的嵌套 DTO 实例同样执行规则
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedInstanceRulesAreValidated(): void {
+        $container=$this->container(array(
+            'query'=>array('user'=>new NestedUserRuleDto())
+        ));
+        try {
+            $this->exec($container,'nestedRule');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $this->assertArrayHasKey('user.name',$e->errors());
+            $this->assertArrayHasKey('user.token',$e->errors());
+        }
+    }
+
+    /**
+     * 测试: 默认嵌套深度上限生效
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedDepthLimit(): void {
+        $depth=array();
+        $cursor=&$depth;
+        for($i=0;$i<9;$i++) {
+            $cursor['child']=array();
+            $cursor=&$cursor['child'];
+        }
+        unset($cursor);
+
+        $container=$this->container(array('query'=>$depth));
+        try {
+            $this->exec($container,'nestedDepth');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $errors=$e->errors();
+            $this->assertNotEmpty($errors);
+            $first=array_key_first($errors);
+            $this->assertStringContainsString('child',$first);
+            $this->assertStringContainsString('嵌套层级超过上限',$errors[$first][0]);
+        }
+    }
+
+    /**
+     * 测试: 配置的嵌套深度上限生效
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedDepthConfigOverride(): void {
+        $container=$this->container(array('query'=>array(
+            'child'=>array('child'=>array())
+        )));
+        $container->instance(ConfigInterface::class,new Repository(array(
+            'request'=>array('default'=>array('dto'=>array('max_depth'=>1)))
+        )));
+        try {
+            $this->exec($container,'nestedDepth');
+            $this->fail('应当抛出校验异常');
+        } catch(ValidationException $e) {
+            $errors=$e->errors();
+            $this->assertNotEmpty($errors);
+            $first=array_key_first($errors);
+            $this->assertStringContainsString('嵌套层级超过上限',$errors[$first][0]);
+        }
+    }
+
+    /**
+     * 测试: 非法嵌套深度配置被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testInvalidNestedDepthConfigIsRejected(): void {
+        $container=$this->container(array('query'=>array('child'=>array())));
+        $container->instance(ConfigInterface::class,new Repository(array(
+            'request'=>array('default'=>array('dto'=>array('max_depth'=>0)))
+        )));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('max_depth');
+        $this->exec($container,'nestedDepth');
+    }
+
+    /**
+     * 测试: 嵌套字段声明为 DTO 接口在元数据构建期被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedInterfaceIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('concrete Request DTO');
+        $metadata->constructorParams(NestedInterfaceDto::class);
+    }
+
+    /**
+     * 测试: 嵌套字段直接声明根接口在元数据构建期被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testDirectInterfaceNestedIsRejected(): void {
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('concrete Request DTO');
+        $metadata->constructorParams(DirectInterfaceParamDto::class);
+    }
+
+    /**
+     * 测试: 形参直接声明 DTO 根接口在装配期被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testDirectInterfaceDtoIsRejected(): void {
+        $container=$this->container();
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('must be a concrete class');
+        $this->exec($container,'directInterface');
+    }
+
+    /**
+     * 测试: 装配器拒绝小于 1 的嵌套深度上限
+     *
+     * @access public
+     * @return void
+     */
+    public function testHydratorRejectsInvalidMaxDepth(): void {
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('max depth');
+        new RequestDtoHydrator(
+            new HttpRequest(array('server'=>array())),
+            new ArgumentResolver(),
+            new ContainerMetadata(new ReflectionCache()),
+            new ReflectionCache(),
+            0
+        );
     }
 
     /**

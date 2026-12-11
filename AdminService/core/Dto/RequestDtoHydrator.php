@@ -9,18 +9,21 @@ use AdminService\FormValidator;
 use AdminService\Http\ValidationException;
 use AdminService\ReflectionCache;
 use base\Request;
+use base\RequestDtoInterface;
 use base\RequestDtoValidationInterface;
 use BackedEnum;
 use ReflectionMethod;
 
 use function array_diff_key;
 use function array_filter;
+use function array_is_list;
 use function array_flip;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_unique;
 use function array_values;
+use function class_exists;
 use function enum_exists;
 use function get_debug_type;
 use function implode;
@@ -35,6 +38,7 @@ use function var_export;
  * 请求 DTO 装配器
  *
  * - 按构造函数参数装配: 参数名即请求键名, `MapFrom` 可改名; 支持 `Source` 类级数据区声明
+ * - 参数类型实现 `RequestDtoInterface` 时按同名子数组递归装配, 错误键使用 `父字段.子字段`
  * - 缺键时取构造函数默认值或 null; 既无默认值也不可空的参数记为字段错误
  * - 类型转换与参数解析器口径一致; `BackedEnum` 用 `tryFrom()` 转换
  * - 实现了 `RequestDtoValidationInterface` 时复用 `FormValidator` 执行规则校验
@@ -71,6 +75,12 @@ final class RequestDtoHydrator {
     private ReflectionCache $reflections;
 
     /**
+     * 嵌套深度上限
+     * @var int
+     */
+    private int $max_depth;
+
+    /**
      * 构造方法
      *
      * @access public
@@ -78,17 +88,23 @@ final class RequestDtoHydrator {
      * @param ArgumentResolver $arguments 参数解析器
      * @param ContainerMetadata $metadata 容器元数据缓存
      * @param ReflectionCache $reflections 反射缓存
+     * @param int $max_depth 嵌套深度上限
+     * @throws Exception 嵌套深度上限小于 1
      */
     public function __construct(
         Request $request,
         ArgumentResolver $arguments,
         ContainerMetadata $metadata,
-        ReflectionCache $reflections
+        ReflectionCache $reflections,
+        int $max_depth=8
     ) {
+        if($max_depth<1)
+            throw new Exception('Request DTO max depth must be greater than or equal to 1.');
         $this->request=$request;
         $this->arguments=$arguments;
         $this->metadata=$metadata;
         $this->reflections=$reflections;
+        $this->max_depth=$max_depth;
     }
 
     /**
@@ -96,16 +112,22 @@ final class RequestDtoHydrator {
      *
      * @access public
      * @param class-string $class DTO 类名
+     * @param Input|null $input 数据源(null 时读取当前请求)
+     * @param string $prefix 字段错误前缀
+     * @param int $depth 当前嵌套深度
      * @return object
      * @throws Exception|ValidationException
      */
-    public function hydrate(string $class): object {
+    public function hydrate(string $class,?Input $input=null,string $prefix='',int $depth=0): object {
         $reflection=$this->reflections->getClass($class);
         if(!$reflection->isInstantiable())
             throw new Exception('Request DTO "'.$class.'" is not instantiable.');
         $params=$this->metadata->constructorParams($class);
         $constructor=$reflection->getConstructor();
-        $mask=$this->metadata->sourceMask($class)??Request::ALL_PARAM;
+        if($input===null) {
+            $mask=$this->metadata->sourceMask($class)??Request::ALL_PARAM;
+            $input=new RequestInput($this->request,$mask);
+        }
         // self / parent 以构造函数声明类为准, 继承而来的构造函数不能按当前 DTO 解析
         $declaring_class=$constructor===null?$class:$constructor->getDeclaringClass()->getName();
         // 缺键与显式 null 必须区分, 用独立对象作为缺省标记
@@ -116,13 +138,14 @@ final class RequestDtoHydrator {
         $missing_fields=array();
         foreach($params as $index=>$meta) {
             $name=(string)$meta['name'];
+            $field=$prefix.$name;
             if(!empty($meta['is_variadic']))
                 throw new Exception('Request DTO "'.$class.'" constructor parameter "'.$name.'" must not be variadic.');
             $types=$this->resolveTypes((array)$meta['types'],$declaring_class);
             $key=(string)($meta['map']??'');
             if($key==='')
                 $key=$name;
-            $raw=$this->request->param($key,$mask,$sentinel);
+            $raw=$input->value($key,$sentinel);
             $missing=$raw===$sentinel;
             $data[$name]=$missing?null:self::validationValue($raw);
             if($missing) {
@@ -134,22 +157,40 @@ final class RequestDtoHydrator {
                     $values[]=$default;
                     // 校验看到的是实际生效的默认值, 而不是缺失的 null
                     $data[$name]=self::validationValue($default);
+                    if($default instanceof RequestDtoInterface) {
+                        $nested_errors=$this->validateObject($default::class,$default,$field.'.',$depth);
+                        foreach($nested_errors as $error_field=>$messages) {
+                            $error_field=(string)$error_field;
+                            if(!isset($errors[$error_field]))
+                                $errors[$error_field]=array();
+                            foreach((array)$messages as $message)
+                                $errors[$error_field][]=(string)$message;
+                        }
+                    }
                 } elseif(!empty($meta['allows_null'])) {
                     $values[]=null;
                 } else {
-                    $errors[$name][]=self::requiredMessage($name);
+                    $errors[$field][]=self::requiredMessage($field);
                     $missing_fields[]=$name;
                 }
                 continue;
             }
-            $result=$this->castValue($types,$name,$raw);
+            $result=$this->castValue($types,$field,$raw,$depth);
             if($result['ok'])
                 $values[]=$result['value'];
-            else
-                $errors[$name][]=$result['error'];
+            elseif(isset($result['errors'])) {
+                foreach($result['errors'] as $error_field=>$messages) {
+                    $error_field=(string)$error_field;
+                    if(!isset($errors[$error_field]))
+                        $errors[$error_field]=array();
+                    foreach((array)$messages as $message)
+                        $errors[$error_field][]=(string)$message;
+                }
+            } else
+                $errors[$field][]=$result['error'];
         }
-        $this->collectRuleData($class,$mask,$sentinel,$data);
-        $this->validate($class,$data,$errors,$missing_fields);
+        $this->collectRuleData($class,$input,$sentinel,$data);
+        $this->validate($class,$data,$errors,$missing_fields,$prefix);
         // 有字段错误时不构造对象, 避免产生部分初始化的 DTO
         if($errors!==array())
             throw $this->validationException($errors);
@@ -173,16 +214,44 @@ final class RequestDtoHydrator {
      *
      * @access private
      * @param array<string> $types 已解析的类型列表
-     * @param string $name 字段名
+     * @param string $name 字段名(含嵌套前缀)
      * @param mixed $value 请求值
-     * @return array{ok:bool,value?:mixed,error?:string}
+     * @param int $depth 当前嵌套深度
+     * @return array{ok:bool,value?:mixed,error?:string,errors?:array<string,list<string>>}
      */
-    private function castValue(array $types,string $name,mixed $value): array {
+    private function castValue(array $types,string $name,mixed $value,int $depth): array {
         if($types===array()||in_array('',$types,true)||in_array('mixed',$types,true))
             return array('ok'=>true,'value'=>$value);
-        // 显式 null 且类型允许 null: 直接接受, 不进入枚举转换
+        // 显式 null 且类型允许 null: 直接接受, 不进入嵌套与枚举转换
         if($value===null&&in_array('NULL',$types,true))
             return array('ok'=>true,'value'=>null);
+        // 请求 DTO 类型优先递归装配
+        foreach($types as $type) {
+            if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
+                continue;
+            if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
+                continue;
+            if($value instanceof $type) {
+                $nested_errors=$this->validateObject($value::class,$value,$name.'.',$depth);
+                if($nested_errors!==array())
+                    return array('ok'=>false,'errors'=>$nested_errors);
+                return array('ok'=>true,'value'=>$value);
+            }
+            if(!is_array($value)||($value!==array()&&array_is_list($value)))
+                return array('ok'=>false,'error'=>self::typeMessage($name,$value,array($type)));
+            if($depth+1>$this->max_depth)
+                return array('ok'=>false,'error'=>'字段 "'.$name.'" 嵌套层级超过上限');
+            try {
+                return array('ok'=>true,'value'=>$this->hydrate(
+                    $type,
+                    new ArrayInput($value),
+                    $name.'.',
+                    $depth+1
+                ));
+            } catch(ValidationException $e) {
+                return array('ok'=>false,'errors'=>$e->errors());
+            }
+        }
         $enum_type=null;
         foreach($types as $type) {
             if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
@@ -278,23 +347,23 @@ final class RequestDtoHydrator {
     /**
      * 补充规则字段的校验数据
      *
-     * - 规则可以包含不进入构造函数的字段(如确认密码), 按同一数据区掩码读取
+     * - 规则可以包含不进入构造函数的字段(如确认密码), 按同一数据源读取
      *
      * @access private
      * @param string $class DTO 类名
-     * @param int $mask 数据区位掩码
+     * @param Input $input 数据源
      * @param object $sentinel 缺省标记
      * @param array<string,mixed> $data 校验数据(追加)
      * @return void
      */
-    private function collectRuleData(string $class,int $mask,object $sentinel,array &$data): void {
+    private function collectRuleData(string $class,Input $input,object $sentinel,array &$data): void {
         if(!is_subclass_of($class,RequestDtoValidationInterface::class))
             return;
         foreach(array_keys($class::rules()) as $field) {
             $field=(string)$field;
             if(array_key_exists($field,$data))
                 continue;
-            $raw=$this->request->param($field,$mask,$sentinel);
+            $raw=$input->value($field,$sentinel);
             $data[$field]=$raw===$sentinel?null:self::validationValue($raw);
         }
     }
@@ -310,9 +379,10 @@ final class RequestDtoHydrator {
      * @param array<string,mixed> $data 请求原值
      * @param array<string,list<string>> $errors 字段错误(追加)
      * @param array<string> $skip_rules 跳过规则校验的字段
+     * @param string $prefix 字段错误前缀
      * @return void
      */
-    private function validate(string $class,array $data,array &$errors,array $skip_rules=array()): void {
+    private function validate(string $class,array $data,array &$errors,array $skip_rules=array(),string $prefix=''): void {
         if(!is_subclass_of($class,RequestDtoValidationInterface::class))
             return;
         $rules=$class::rules();
@@ -321,11 +391,69 @@ final class RequestDtoHydrator {
         $validator=new FormValidator($data,$rules,$class::messages());
         $validator->validate();
         foreach($validator->getErrors(true) as $field=>$messages) {
+            $field=$prefix.(string)$field;
             if(!isset($errors[$field]))
                 $errors[$field]=array();
             foreach((array)$messages as $message)
                 $errors[$field][]=(string)$message;
         }
+    }
+
+    /**
+     * 校验已构造的 DTO 实例
+     *
+     * - 默认对象与调用方直接传入的对象没有经过装配, 从属性读取字段后执行规则
+     * - 构造函数参数没有对应属性时抛异常, 不静默跳过
+     *
+     * @access private
+     * @param class-string $class DTO 类名
+     * @param object $object 实例
+     * @param string $prefix 字段错误前缀
+     * @param int $depth 当前嵌套深度
+     * @return array<string,list<string>> 字段错误
+     * @throws Exception 实例字段不可读取
+     */
+    private function validateObject(string $class,object $object,string $prefix,int $depth): array {
+        $errors=array();
+        $reflection=$this->reflections->getClass($class);
+        $params=$this->metadata->constructorParams($class);
+        $data=array();
+        foreach($params as $meta) {
+            $name=(string)$meta['name'];
+            if(!$reflection->hasProperty($name))
+                throw new Exception(
+                    'Request DTO "'.$class.'" instance cannot be validated: constructor parameter "'.$name.'" has no property.'
+                );
+            $value=$reflection->getProperty($name)->getValue($object);
+            $data[$name]=self::validationValue($value);
+            if(!($value instanceof RequestDtoInterface))
+                continue;
+            if($depth+1>$this->max_depth) {
+                $field=$prefix.$name;
+                $errors[$field][]='字段 "'.$field.'" 嵌套层级超过上限';
+                continue;
+            }
+            $nested=$this->validateObject($value::class,$value,$prefix.$name.'.',$depth+1);
+            foreach($nested as $field=>$messages) {
+                $field=(string)$field;
+                if(!isset($errors[$field]))
+                    $errors[$field]=array();
+                foreach((array)$messages as $message)
+                    $errors[$field][]=(string)$message;
+            }
+        }
+        if(is_subclass_of($class,RequestDtoValidationInterface::class)) {
+            foreach(array_keys($class::rules()) as $field) {
+                $field=(string)$field;
+                if(array_key_exists($field,$data))
+                    continue;
+                $data[$field]=$reflection->hasProperty($field)
+                    ?self::validationValue($reflection->getProperty($field)->getValue($object))
+                    :null;
+            }
+            $this->validate($class,$data,$errors,array(),$prefix);
+        }
+        return $errors;
     }
 
     /**

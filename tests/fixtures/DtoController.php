@@ -2,6 +2,8 @@
 
 namespace Tests\Fixtures;
 
+use base\RequestDtoInterface;
+
 /**
  * 请求 DTO 控制器
  *
@@ -254,6 +256,87 @@ final class DtoController {
      */
     public function scalarInt(ScalarIntDto $dto): array {
         return array('page'=>$dto->page);
+    }
+
+    /**
+     * 嵌套 DTO
+     *
+     * @access public
+     * @param NestedOrderDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nested(NestedOrderDto $dto): array {
+        return array(
+            'uuid'=>$dto->uuid,
+            'name'=>$dto->user->name,
+            'id'=>$dto->user->id
+        );
+    }
+
+    /**
+     * 嵌套 DTO 必填
+     *
+     * @access public
+     * @param NestedRequiredDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nestedRequired(NestedRequiredDto $dto): array {
+        return array('name'=>$dto->user->name);
+    }
+
+    /**
+     * 嵌套 DTO 规则
+     *
+     * @access public
+     * @param NestedRuleDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nestedRule(NestedRuleDto $dto): array {
+        return array('name'=>$dto->user->name);
+    }
+
+    /**
+     * 可空嵌套 DTO
+     *
+     * @access public
+     * @param NestedNullableDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nestedNullable(NestedNullableDto $dto): array {
+        return array('name'=>$dto->user?->name);
+    }
+
+    /**
+     * 自引用嵌套 DTO
+     *
+     * @access public
+     * @param NestedDepthDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nestedDepth(NestedDepthDto $dto): array {
+        return array('ok'=>true);
+    }
+
+    /**
+     * 嵌套默认对象带规则
+     *
+     * @access public
+     * @param NestedDefaultRuleDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function nestedDefaultRule(NestedDefaultRuleDto $dto): array {
+        return array('name'=>$dto->user->name);
+    }
+
+    /**
+     * 形参声明为 DTO 根接口
+     *
+     * @access public
+     * @param RequestDtoInterface $dto 参数
+     * @return array<string,mixed>
+     */
+    public function directInterface(RequestDtoInterface $dto): array {
+        return array('ok'=>true);
     }
 
 }

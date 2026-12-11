@@ -3,6 +3,7 @@
 namespace app\demo\controller;
 
 use app\demo\dto\PaginationDto;
+use app\demo\dto\RegisterDto;
 use app\demo\dto\UserSummaryDto;
 use base\Attribute\Produces;
 use base\Attribute\Route;
@@ -30,6 +31,27 @@ class DtoDemo extends Controller {
     #[Produces('application/json')]
     public function echo(PaginationDto $query): UserSummaryDto {
         return new UserSummaryDto($query->page,$query->size,$query->keyword);
+    }
+
+    /**
+     * 回显嵌套 DTO
+     *
+     * - `contact` 子对象按同名子数组装配
+     *
+     * @access public
+     * @param RegisterDto $query 注册参数
+     * @return array<string,mixed>
+     */
+    #[Route('GET','/demo/dto/nested',name:'demo.dto.nested')]
+    #[Produces('application/json')]
+    public function nested(RegisterDto $query): array {
+        return array(
+            'username'=>$query->username,
+            'contact'=>array(
+                'name'=>$query->contact->name,
+                'phone'=>$query->contact->phone
+            )
+        );
     }
 
 }

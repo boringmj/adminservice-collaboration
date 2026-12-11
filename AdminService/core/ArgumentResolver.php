@@ -23,6 +23,7 @@ use function gettype;
 use function in_array;
 use function is_bool;
 use function is_callable;
+use function is_finite;
 use function is_float;
 use function is_int;
 use function is_iterable;
@@ -359,9 +360,14 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 &&!in_array('double',$types,true)
                 &&!in_array('string',$types,true)
                 &&!in_array('boolean',$types,true)
-                &&is_string($arg)&&is_numeric($arg)
-                &&preg_match('/^[+-]?\d+$/',trim($arg))===1)
-                return $this->intFromString($arg)!==null;
+                &&is_string($arg)&&is_numeric($arg)) {
+                if(preg_match('/^[+-]?\d+$/',trim($arg))===1)
+                    return $this->intFromString($arg)!==null;
+                $float=(float)$arg;
+                return is_finite($float)
+                    &&$float>=(float)PHP_INT_MIN
+                    &&$float<(float)PHP_INT_MAX;
+            }
             // 数字字符串 → int/float
             if((in_array('integer',$types,true)||in_array('double',$types,true))&&is_numeric($arg))
                 return true;
@@ -437,8 +443,18 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                     return $int!==null?$int:(float)$value;
                 }
                 if($hasInt) {
-                    if(!$integer_like)
-                        return (int)$value;
+                    if(!$integer_like) {
+                        $float=(float)$value;
+                        if(is_finite($float)
+                            &&$float>=(float)PHP_INT_MIN
+                            &&$float<(float)PHP_INT_MAX)
+                            return (int)$value;
+                        if(in_array('string',$types,true))
+                            return $value;
+                        if(in_array('boolean',$types,true))
+                            return (bool)$value;
+                        throw new Exception('Numeric value "'.$value.'" is out of int range.');
+                    }
                     $int=$this->intFromString($value);
                     if($int!==null)
                         return $int;

@@ -31,6 +31,9 @@ return array(
         'param'=>array(
             'input'=>Request::POST_PARAM, // 把 input 参数合并进哪个输入区: `0` 不合并, 取 Request::*_PARAM;这里默认合并进 POST
             'order'=>'CGP' // 参数处理顺序,默认为CGP,即Cookie<Get<Post,目前仅支持Cookie,Get,Post
+        ),
+        'dto'=>array(
+            'max_depth'=>8 // 请求 DTO 嵌套深度上限, 必须是大于等于 1 的整数
         )
     )
 );

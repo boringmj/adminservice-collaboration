@@ -194,6 +194,27 @@ class ParamCastTest extends TestCase {
     }
 
     /**
+     * 测试指数形式的越界数字字符串同样被拒绝
+     *
+     * @access public
+     * @return void
+     */
+    public function testIntExponentialOutOfRangeStringIsRejected(): void {
+        $target=new ParamCastTarget();
+        foreach(array('1e400','9.3e18') as $value) {
+            try {
+                App::exec_class_function($target,'toInt',array('x'=>$value));
+                $this->fail('应当拒绝越界整数: '.$value);
+            } catch(Exception $e) {
+                $this->assertInstanceOf(Exception::class,$e);
+            }
+        }
+        $this->assertSame(1000,App::exec_class_function($target,'toInt',array(
+            'x'=>'1e3'
+        )));
+    }
+
+    /**
      * 测试 int|float 联合类型的越界整数字符串转 float
      *
      * @access public

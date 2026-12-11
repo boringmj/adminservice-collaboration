@@ -5,10 +5,13 @@ namespace Tests;
 use PHPUnit\Framework\TestCase;
 
 use AdminService\App;
+use AdminService\Exception;
 use AdminService\Response;
 use AdminService\ResponseProcessor\Http;
 use AdminService\ResponseProcessor\Json;
+use Tests\Fixtures\ResponseCycleDto;
 use Tests\Fixtures\ResponseDto;
+use Tests\Fixtures\ResponseNestedDto;
 
 /**
  * 响应 DTO 渲染测试
@@ -79,6 +82,92 @@ class ResponseDtoTest extends TestCase {
         $processor=App::new(Json::class,response:$response,config:array('flag'=>0));
         $processor->handle();
         $this->assertSame('{"id":1,"secret":"hidden"}',$response->rendered());
+    }
+
+    /**
+     * 测试: JSON 处理器递归序列化嵌套 DTO
+     *
+     * @access public
+     * @return void
+     */
+    public function testJsonProcessorSerializesNestedDto(): void {
+        $response=new Response();
+        $response->body(new ResponseNestedDto(
+            new ResponseDto(),
+            array(new ResponseDto(8,'y'))
+        ));
+        $processor=App::new(Json::class,response:$response,config:array('flag'=>JSON_UNESCAPED_UNICODE));
+        $processor->handle();
+        $this->assertSame(
+            '{"user":{"id":7,"name":"x"},"items":[{"id":8,"name":"y"}]}',
+            $response->rendered()
+        );
+    }
+
+    /**
+     * 测试: HTTP 处理器递归序列化嵌套 DTO
+     *
+     * @access public
+     * @return void
+     */
+    public function testHttpProcessorSerializesNestedDto(): void {
+        $response=new Response();
+        $response->body(new ResponseNestedDto(new ResponseDto()));
+        $processor=App::new(Http::class,response:$response,config:array());
+        $processor->handle();
+        $this->assertSame(
+            '{"user":{"id":7,"name":"x"},"items":[]}',
+            $response->rendered()
+        );
+    }
+
+    /**
+     * 测试: 嵌套普通对象仍按公开属性编码
+     *
+     * @access public
+     * @return void
+     */
+    public function testNestedPlainObjectKeepsPublicProperties(): void {
+        $response=new Response();
+        $response->body(new ResponseNestedDto(
+            new ResponseDto(),
+            array(new class {
+
+                /**
+                 * 标识
+                 * @var int
+                 */
+                private int $id=1;
+
+                /**
+                 * 名称
+                 * @var string
+                 */
+                public string $name='x';
+
+            })
+        ));
+        $processor=App::new(Json::class,response:$response,config:array('flag'=>0));
+        $processor->handle();
+        $this->assertSame(
+            '{"user":{"id":7,"name":"x"},"items":[{"name":"x"}]}',
+            $response->rendered()
+        );
+    }
+
+    /**
+     * 测试: 循环引用由 json_encode 报错
+     *
+     * @access public
+     * @return void
+     */
+    public function testCircularReferenceThrows(): void {
+        $response=new Response();
+        $response->body(new ResponseCycleDto());
+        $processor=App::new(Json::class,response:$response,config:array('flag'=>0));
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('JSON 响应序列化失败');
+        $processor->handle();
     }
 
 }

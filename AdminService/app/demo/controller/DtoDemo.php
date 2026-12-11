@@ -5,6 +5,7 @@ namespace app\demo\controller;
 use app\demo\dto\ContactsDto;
 use app\demo\dto\PaginationDto;
 use app\demo\dto\RegisterDto;
+use app\demo\dto\UserProfileDto;
 use app\demo\dto\UserSummaryDto;
 use base\Attribute\Produces;
 use base\Attribute\Route;
@@ -71,6 +72,23 @@ class DtoDemo extends Controller {
         foreach($query->contacts as $contact)
             $contacts[]=array('name'=>$contact->name,'phone'=>$contact->phone);
         return array('contacts'=>$contacts);
+    }
+
+    /**
+     * 回显嵌套响应 DTO
+     *
+     * - 嵌套字段由 `JsonSerializable` 递归序列化
+     *
+     * @access public
+     * @return UserProfileDto
+     */
+    #[Route('GET','/demo/dto/nested-response',name:'demo.dto.nested_response')]
+    #[Produces('application/json')]
+    public function nestedResponse(): UserProfileDto {
+        return new UserProfileDto(
+            new UserSummaryDto(1,10,'json'),
+            array('a','b')
+        );
     }
 
 }

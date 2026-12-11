@@ -3,6 +3,7 @@
 namespace app\demo\dto;
 
 use base\ResponseDtoInterface;
+use base\ResponseDtoTrait;
 
 /**
  * 用户摘要响应 DTO
@@ -10,6 +11,8 @@ use base\ResponseDtoInterface;
  * - 演示 `toArray()` 决定输出字段
  */
 final class UserSummaryDto implements ResponseDtoInterface {
+
+    use ResponseDtoTrait;
 
     /**
      * 构造方法

@@ -4,7 +4,6 @@ namespace AdminService\ResponseProcessor;
 
 use AdminService\Exception;
 use base\AbstractResponseProcessor;
-use base\ResponseDtoInterface;
 
 use function is_array;
 use function is_object;
@@ -26,9 +25,6 @@ class Json extends AbstractResponseProcessor {
         $temp=$this->getResponse()->body();
         // 获取flag
         $flag=$this->config['flag']??0;
-        // 响应 DTO 先转数组, 输出字段由 toArray() 决定
-        if($temp instanceof ResponseDtoInterface)
-            $temp=$temp->toArray();
         // 将不为数组和对象的值使用数组包裹
         if(!is_array($temp)&&!is_object($temp)) {
             $temp=[$temp];

@@ -3,6 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\ResponseDtoInterface;
+use base\ResponseDtoTrait;
 
 /**
  * 响应 DTO 用例对象
@@ -10,6 +11,8 @@ use base\ResponseDtoInterface;
  * - `toArray()` 只导出 id 与 name, 用于验证字段选择
  */
 final class ResponseDto implements ResponseDtoInterface {
+
+    use ResponseDtoTrait;
 
     /**
      * 构造方法

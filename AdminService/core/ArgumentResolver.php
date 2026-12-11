@@ -413,13 +413,16 @@ final class ArgumentResolver implements ArgumentResolverInterface {
      *
      * 反射调用为严格类型,当实参类型与目标标量类型不一致时需要在这里显式转换,
      * 否则 invokeArgs 会抛出 TypeError。转换规则与 PHP 直接调用的弱类型行为一致:
+     * - 值已符合某个声明类型时保持原类型, 不做转换
+     * - 联合类型无精确匹配时按 PHP 偏好顺序选择目标: int → float → string → bool
      * - 数字字符串 → int/float
-     * - int/float/bool → string
      * - float/bool → int, int/bool → float
+     * - int/float/bool → string
      * - int/float/string → bool
      *
      * 注意: 转换规则必须与 isValidType() 的标量宽松规则保持一一对应,
-     * 否则会出现"验证通过但未转换"导致 TypeError 的遗漏
+     * 否则会出现"验证通过但未转换"导致 TypeError 的遗漏。
+     * 带小数的 float 转 int 与 PHP 8.1 起的行为一致(截断), 但不产生弃用提示
      *
      * @access public
      * @param mixed $value 实参值
@@ -442,6 +445,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
         if(in_array('string',$types,true)&&$value instanceof \Stringable)
             return (string)$value;
         // $types 为 getStandardTypes() 标准化后的 gettype() 风格(integer/double/boolean)
+        // 无精确匹配时按 PHP 联合类型偏好顺序尝试: int → float → string → bool
         if(is_string($value)) {
             if(is_numeric($value)) {
                 $hasInt=in_array('integer',$types,true);
@@ -483,35 +487,38 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 return (bool)$value;
         }
         elseif(is_int($value)) {
-            if(in_array('string',$types,true))
-                return (string)$value;
             if(in_array('double',$types,true))
                 return (float)$value;
+            if(in_array('string',$types,true))
+                return (string)$value;
             if(in_array('boolean',$types,true))
                 return (bool)$value;
         }
         elseif(is_float($value)) {
-            if(in_array('string',$types,true))
-                return (string)$value;
             if(in_array('integer',$types,true)) {
                 if(is_finite($value)
                     &&$value>=(float)PHP_INT_MIN
                     &&$value<(float)PHP_INT_MAX)
                     return (int)$value;
+                // 越界值不能转 int: 按偏好顺序回落 string, 再回落 bool
+                if(in_array('string',$types,true))
+                    return (string)$value;
                 if(in_array('boolean',$types,true))
                     return (bool)$value;
                 throw new Exception('Numeric value is out of int range.');
             }
+            if(in_array('string',$types,true))
+                return (string)$value;
             if(in_array('boolean',$types,true))
                 return (bool)$value;
         }
         elseif(is_bool($value)) {
-            if(in_array('string',$types,true))
-                return $value?'1':'';
             if(in_array('integer',$types,true))
                 return (int)$value;
             if(in_array('double',$types,true))
                 return (float)$value;
+            if(in_array('string',$types,true))
+                return $value?'1':'';
         }
         return $value;
     }

@@ -49,6 +49,14 @@ final class ParamCastTarget {
         return $x;
     }
 
+    public function unionFloatString(float|string $x): float|string {
+        return $x;
+    }
+
+    public function unionIntFloatString(int|float|string $x): int|float|string {
+        return $x;
+    }
+
     public function takeService(ServiceInterface $service): ServiceInterface {
         return $service;
     }
@@ -440,6 +448,50 @@ class ParamCastTest extends TestCase {
         $target=new ParamCastTarget();
         $this->assertSame('5',App::exec_class_function($target,'union',array('x'=>'5')));
         $this->assertSame(5,App::exec_class_function($target,'union',array('x'=>5)));
+    }
+
+    /**
+     * 测试 `int|string` 按 PHP 联合类型偏好顺序转换
+     *
+     * - 无精确匹配时先尝试 int, 超出 int 表示范围再回落 string
+     *
+     * @access public
+     * @return void
+     */
+    public function testIntStringUnionPrefersInt(): void {
+        $target=new ParamCastTarget();
+        $this->assertSame(3,App::exec_class_function($target,'union',array('x'=>3.7)));
+        $this->assertSame(1,App::exec_class_function($target,'union',array('x'=>true)));
+        $this->assertSame(0,App::exec_class_function($target,'union',array('x'=>false)));
+        $this->assertSame('1.0E+100',App::exec_class_function($target,'union',array('x'=>1e100)));
+        $this->assertSame('INF',App::exec_class_function($target,'union',array('x'=>INF)));
+    }
+
+    /**
+     * 测试 `float|string` 按 PHP 联合类型偏好顺序转换
+     *
+     * - 无精确匹配时先尝试 float, 再回落 string
+     *
+     * @access public
+     * @return void
+     */
+    public function testFloatStringUnionPrefersFloat(): void {
+        $target=new ParamCastTarget();
+        $this->assertSame(5.0,App::exec_class_function($target,'unionFloatString',array('x'=>5)));
+        $this->assertSame(1.0,App::exec_class_function($target,'unionFloatString',array('x'=>true)));
+        $this->assertSame('5',App::exec_class_function($target,'unionFloatString',array('x'=>'5')));
+    }
+
+    /**
+     * 测试 `int|float|string` 按 PHP 联合类型偏好顺序转换
+     *
+     * @access public
+     * @return void
+     */
+    public function testIntFloatStringUnionPrefersInt(): void {
+        $target=new ParamCastTarget();
+        $this->assertSame(1,App::exec_class_function($target,'unionIntFloatString',array('x'=>true)));
+        $this->assertSame(1.5,App::exec_class_function($target,'unionIntFloatString',array('x'=>1.5)));
     }
 
     /**

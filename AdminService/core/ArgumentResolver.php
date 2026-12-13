@@ -10,6 +10,7 @@ use ReflectionException;
 use Closure;
 use base\ArgumentResolverInterface;
 use base\Attribute\Config;
+use base\RequestCacheInterface;
 use AdminService\exception\CircularDependencyException;
 
 use function array_filter;
@@ -220,6 +221,13 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             }
             // self/parent 是相对于声明类的类型, 不能直接拿去 class_exists()
             $types=$this->resolveTypesForParameter($types,$param);
+            $request_cache_scope=$meta!==null&&array_key_exists('request_cache_scope',$meta)
+                ?$meta['request_cache_scope']
+                :RequestCacheScopeResolver::forParameter($param);
+            if($request_cache_scope!==null&&!is_string($request_cache_scope))
+                throw new Exception('RequestCacheScope metadata is invalid for parameter "'.$param->getName().'".');
+            if($is_variadic&&$request_cache_scope!==null)
+                throw new Exception('Variadic parameter "'.$param->getName().'" cannot be annotated with RequestCacheScope.');
             // 判断参数类型是否为可变参数
             if($is_variadic) {
                 $numeric_args=array_values(array_filter($args,'is_numeric',ARRAY_FILTER_USE_KEY));
@@ -252,6 +260,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             }
             // 先尝试在参数数组通过参数名查找
             if(array_key_exists($name,$args)) {
+                if($request_cache_scope!==null)
+                    throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot receive an explicit value.');
                 if($this->isValidType($args[$name],$types)) {
                     $params_temp[]=$this->castParam($args[$name],$types);
                     unset($args[$name]);
@@ -266,6 +276,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             }
             // 判断是否存在顺位参数
             if(array_key_exists($arg_count,$args)) {
+                if($request_cache_scope!==null)
+                    throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot receive an explicit value.');
                 if($this->isValidType($args[$arg_count],$types)) {
                     $params_temp[]=$this->castParam($args[$arg_count],$types);
                     unset($args[$arg_count]);
@@ -283,6 +295,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             if($allow_config) {
                 $config=$meta!==null?$this->configFromMeta($meta['config'],$param):$this->configAttribute($param);
                 if($config!==null) {
+                    if($request_cache_scope!==null)
+                        throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot use #[Config] injection.');
                     $params_temp[]=$this->configValue($config,$types,$has_default?$default:null);
                     continue;
                 }
@@ -291,6 +305,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             if($this->dto_resolver!==null) {
                 $dto=($this->dto_resolver)($types,$param);
                 if($dto!==null) {
+                    if($request_cache_scope!==null)
+                        throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot use request DTO injection.');
                     $params_temp[]=$dto;
                     continue;
                 }
@@ -299,6 +315,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             try {
                 $real_class=$this->resolveInstance($types,$param);
             } catch(CircularDependencyException $e) {
+                if($request_cache_scope!==null)
+                    throw $e;
                 if($has_default) {
                     $params_temp[]=$default;
                     continue;
@@ -310,9 +328,13 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 throw $e;
             }
             if($real_class!==null) {
+                if($request_cache_scope!==null)
+                    $real_class=$this->scopeRequestCache($real_class,$request_cache_scope,$param);
                 $params_temp[]=$real_class;
                 continue;
             }
+            if($request_cache_scope!==null)
+                throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope did not resolve to a request cache.');
             elseif($has_default)
                 $params_temp[]=$default;
             else if($allows_null)
@@ -732,6 +754,24 @@ final class ArgumentResolver implements ArgumentResolverInterface {
         if($this->instance_resolver===null)
             return null;
         return ($this->instance_resolver)($types,$param);
+    }
+
+    /**
+     * 将请求级缓存解析结果套用作用域
+     *
+     * @access private
+     * @param object $value 解析结果
+     * @param string $scope 作用域
+     * @param ReflectionParameter $parameter 参数
+     * @return object
+     * @throws Exception 结果不是请求级缓存
+     */
+    private function scopeRequestCache(object $value,string $scope,ReflectionParameter $parameter): object {
+        if(!$value instanceof RequestCacheInterface)
+            throw new Exception(
+                'Parameter "'.$parameter->getName().'" annotated with RequestCacheScope did not resolve to RequestCacheInterface.'
+            );
+        return $value->scope($scope);
     }
 
 }

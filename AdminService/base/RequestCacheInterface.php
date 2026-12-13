@@ -80,6 +80,18 @@ interface RequestCacheInterface {
     public function remember(string $key,callable $callback): mixed;
 
     /**
+     * 派生一个作用域视图
+     *
+     * - 视图共享当前缓存的存储, 键统一加前缀
+     * - 作用域不能为空, 不能包含控制字符与 `:`
+     *
+     * @access public
+     * @param string $scope 作用域
+     * @return static
+     */
+    public function scope(string $scope): static;
+
+    /**
      * 清空当前请求的全部缓存
      *
      * @access public

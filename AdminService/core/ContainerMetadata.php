@@ -11,6 +11,7 @@ use base\Attribute\AutowireSetter;
 use base\Attribute\Config as ConfigAttribute;
 use base\Attribute\DtoArray as DtoArrayAttribute;
 use base\Attribute\MapFrom as MapFromAttribute;
+use base\Attribute\RequestCacheScope as RequestCacheScopeAttribute;
 use base\Attribute\Scene as SceneAttribute;
 use base\Attribute\Source as SourceAttribute;
 use base\AbstractUploadFiles;
@@ -63,7 +64,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=8;
+    private const VERSION=9;
 
     /**
      * 反射缓存
@@ -348,6 +349,8 @@ final class ContainerMetadata {
                     '" must not use a parameter-level Source with an upload type.'
                 );
             foreach((array)($meta['types']??array()) as $type) {
+                if(!is_string($type))
+                    continue;
                 if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
                     continue;
                 if($type==='BackedEnum'||$type==='UnitEnum'||$type==='Enum'
@@ -667,6 +670,21 @@ final class ContainerMetadata {
                 // getProperties() 会带回继承成员, 这里只收集当前声明类自己的属性
                 if($property->getDeclaringClass()->getName()!==$current->getName())
                     continue;
+                if(!$property->isPromoted()
+                    &&$this->hasAttribute($property,RequestCacheScopeAttribute::class)
+                    &&(!$this->hasAttribute($property,AutowireProperty::class)
+                        ||$this->hasAttribute($property,ConfigAttribute::class)))
+                    throw new \InvalidArgumentException(
+                        'RequestCacheScope on property "'.$property->getName().'" of class "'.$current->getName().
+                        '" requires #[AutowireProperty] and cannot be combined with #[Config].'
+                    );
+                if($property->isPromoted()
+                    &&$this->hasAttribute($property,RequestCacheScopeAttribute::class)
+                    &&$this->hasAttribute($property,AutowireProperty::class))
+                    throw new \InvalidArgumentException(
+                        'RequestCacheScope on promoted property "'.$property->getName().'" of class "'.$current->getName().
+                        '" must be declared on the constructor parameter without #[AutowireProperty].'
+                    );
                 if($this->hasAttribute($property,ConfigAttribute::class)
                     ||$this->hasAttribute($property,AutowireProperty::class))
                     $properties[]=array(
@@ -759,6 +777,23 @@ final class ContainerMetadata {
                 $default=null;
             }
         }
+        $config=$this->configMeta($parameter);
+        $request_cache_scope=RequestCacheScopeResolver::forParameter($parameter);
+        if($request_cache_scope!==null) {
+            if($parameter->isVariadic())
+                throw new \InvalidArgumentException(
+                    'RequestCacheScope cannot be used on variadic parameter "'.$parameter->getName().'".'
+                );
+            if($config!==null)
+                throw new \InvalidArgumentException(
+                    'RequestCacheScope cannot be combined with #[Config] on parameter "'.$parameter->getName().'".'
+                );
+            $declaring=$parameter->getDeclaringClass();
+            if($declaring!==null&&is_subclass_of($declaring->getName(),RequestDtoInterface::class))
+                throw new \InvalidArgumentException(
+                    'RequestCacheScope cannot be used on request DTO parameter "'.$parameter->getName().'".'
+                );
+        }
         return array(
             'name'=>$parameter->getName(),
             'types'=>array_values(array_unique($types)),
@@ -767,11 +802,12 @@ final class ContainerMetadata {
             'has_default'=>$has_default,
             'default'=>$default,
             'default_object'=>$default_object,
-            'config'=>$this->configMeta($parameter),
+            'config'=>$config,
             'map'=>$this->mapMeta($parameter),
             'dto_array'=>$dto_array,
             'source'=>$this->paramSourceMeta($parameter),
-            'scene'=>$this->sceneMeta($parameter)
+            'scene'=>$this->sceneMeta($parameter),
+            'request_cache_scope'=>$request_cache_scope
         );
     }
 

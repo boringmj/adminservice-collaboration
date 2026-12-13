@@ -14,6 +14,7 @@ use base\AutowireInterface;
 use base\ArgumentResolverInterface;
 use base\ExecutionFlow;
 use base\ProxyInterface;
+use base\RequestCacheInterface;
 use AdminService\DynamicProxy;
 use base\Attribute\AutowireMode;
 use base\Attribute\AutowireSetter;
@@ -779,6 +780,17 @@ final class Autowire implements AutowireInterface {
             // 获取需要注入的对象
             $explicit_class=$autowire_attr->getName();
             $mode=$autowire_attr->getMode();
+            $scope=RequestCacheScopeResolver::forProperty($property);
+            if($property->isPromoted()&&$scope!==null)
+                throw new AutowireException(
+                    'RequestCacheScope on promoted property "'.$property->getName().'" of class "'.$ref->getName().
+                    '" must be declared on the constructor parameter without #[AutowireProperty].',
+                );
+            if($scope!==null&&$mode!==AutowireMode::Normal)
+                throw new AutowireException(
+                    'RequestCacheScope on property "'.$property->getName().'" of class "'.$ref->getName().
+                    '" only supports AutowireMode::Normal.',
+                );
             if($mode===AutowireMode::Deferred) {
                 $this->deferProperty($property,$instance,$ref,$explicit_class);
                 continue;
@@ -790,6 +802,13 @@ final class Autowire implements AutowireInterface {
                 $mode,
                 $flags
             );
+            if($scope!==null)
+                $make_object=$this->scopeRequestCache(
+                    $make_object,
+                    $scope,
+                    'property "'.$property->getName().'"',
+                    $ref
+                );
             // 注入对象
             $property->setValue($instance, $make_object);
         }
@@ -833,6 +852,11 @@ final class Autowire implements AutowireInterface {
                             '" with #[Config] must have exactly one parameter.',
                         );
                     $param=$params[0];
+                    if(RequestCacheScopeResolver::forParameter($param)!==null)
+                        throw new AutowireException(
+                            'RequestCacheScope cannot be combined with #[Config] on parameter "'.$param->getName().
+                            '" of method "'.$method->getName().'" of class "'.$ref->getName().'".',
+                        );
                     $types=$this->arguments->getStandardTypes($this->reflectionTypeToArray($param->getType(),false));
                     $method->invoke($instance,$this->arguments->configValue(
                         $config,
@@ -1009,14 +1033,44 @@ final class Autowire implements AutowireInterface {
     ): void {
         $explicit_class=$attribute->getName();
         $mode=$attribute->getMode();
+        $scope=RequestCacheScopeResolver::forParameter($parameter);
+        if($scope!==null&&$mode!==AutowireMode::Normal)
+            throw new AutowireException(
+                'RequestCacheScope on parameter "'.$parameter->getName().'" of method "'.$method->getName().
+                '" of class "'.$ref->getName().'" only supports AutowireMode::Normal.',
+            );
         if($mode===AutowireMode::Deferred) {
             $this->deferMethod($method,$instance,$ref,$parameter,$explicit_class,$kind);
             return;
         }
-        $method->invoke(
-            $instance,
-            $this->getReflectionPropertyValue($parameter,$ref,$explicit_class,$mode,$flags)
-        );
+        $value=$this->getReflectionPropertyValue($parameter,$ref,$explicit_class,$mode,$flags);
+        if($scope!==null)
+            $value=$this->scopeRequestCache(
+                $value,
+                $scope,
+                'parameter "'.$parameter->getName().'" of method "'.$method->getName().'"',
+                $ref
+            );
+        $method->invoke($instance,$value);
+    }
+
+    /**
+     * 将请求级缓存解析结果套用作用域
+     *
+     * @access private
+     * @param object $value 解析结果
+     * @param string $scope 作用域
+     * @param string $target 注入点描述
+     * @param ReflectionClass<object> $ref 目标对象反射类
+     * @return object
+     * @throws AutowireException 结果不是请求级缓存
+     */
+    private function scopeRequestCache(object $value,string $scope,string $target,ReflectionClass $ref): object {
+        if(!$value instanceof RequestCacheInterface)
+            throw new AutowireException(
+                'RequestCacheScope on '.$target.' of class "'.$ref->getName().'" did not resolve to RequestCacheInterface.',
+            );
+        return $value->scope($scope);
     }
 
     /**

@@ -11,6 +11,7 @@ use base\Database\Db as BaseDb;
 use base\LogInterface;
 use base\Orm\Model;
 use base\Request;
+use base\RequestCacheInterface;
 use base\Response;
 use base\Route;
 
@@ -154,6 +155,10 @@ final class Application {
         }
         // 设置是否允许标量参数静默转换(可在 config/app.php 中配置 app.param_cast)
         $this->container->setParamCast($this->config->get('app.param_cast',true));
+        // 请求外解析请求级缓存时给出明确异常; 用户配置的同名绑定或别名随后覆盖
+        $this->container->bind(RequestCacheInterface::class,static function(ContainerContract $container): object {
+            throw new Exception('Request cache is only available during a request.');
+        });
         // 写入绑定表: 自身映射无意义(解析时原样返回), 直接跳过, 其余走 bind(含循环检测)
         foreach($binds as $name=>$class) {
             if($name===$class)
@@ -537,6 +542,12 @@ final class Application {
         $context??=ContextStorage::current();
         try {
             if($context!==null) {
+                // 请求级缓存随请求边界清空, 避免常驻进程保留大对象
+                try {
+                    $context->cache()->clear();
+                } catch(\Throwable $e) {
+                    error_log('Request cache clear failed: '.$e->getMessage());
+                }
                 // 会话关闭失败不阻断其余请求级清理, 只记录日志
                 try {
                     $context->session()->close();
@@ -591,7 +602,7 @@ final class Application {
     }
 
     /**
-     * 请求级装配(请求 / 响应 / 会话)
+     * 请求级装配(请求 / 响应 / 会话 / 缓存)
      *
      * - 只认请求容器本地登记; 父容器里的请求对象不复用
      * - 测试 / 自定义入口通过 `seedRequest()` 注入种子对象, 种子装配后立即清空
@@ -647,6 +658,10 @@ final class Application {
             }
         } else
             $container->instance(AbstractSession::class,$session);
+        // 请求级缓存随请求容器创建, 接口名与实现类名指向同一实例
+        $cache=new RequestCache();
+        $container->instance(RequestCache::class,$cache);
+        $container->instance(RequestCacheInterface::class,$cache);
         $context=new RequestContext(
             $container,
             $request,

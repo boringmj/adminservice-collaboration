@@ -6,6 +6,7 @@ use base\AbstractSession;
 use base\ConfigInterface;
 use base\Container as ContainerContract;
 use base\Request;
+use base\RequestCacheInterface;
 use base\Response;
 
 /**
@@ -118,6 +119,21 @@ final class RequestContext {
      */
     public function config(): ConfigInterface {
         return $this->config;
+    }
+
+    /**
+     * 获取请求级缓存
+     *
+     * - 从请求容器解析; 请求外调用因容器未登记而抛异常
+     *
+     * @access public
+     * @return RequestCacheInterface
+     * @throws Exception 请求级缓存未登记
+     */
+    public function cache(): RequestCacheInterface {
+        if(!$this->container->hasInstance(RequestCacheInterface::class))
+            throw new Exception('Request cache is not available.');
+        return $this->container->get(RequestCacheInterface::class);
     }
 
 }

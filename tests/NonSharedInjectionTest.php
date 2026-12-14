@@ -22,6 +22,7 @@ use base\Attribute\AutowireSetter;
 use base\Attribute\Config;
 use base\Attribute\NonShared;
 use base\Attribute\RequestCacheScope;
+use base\RequestDtoInterface;
 
 /**
  * 非共享注入的探测目标
@@ -143,6 +144,68 @@ final class NonSharedWrapperConsumer {
     public function __construct(
         #[NonShared]
         public NonSharedProbeWithInner $probe
+    ) { }
+
+}
+
+/**
+ * 无法构造的非共享依赖
+ */
+final class NonSharedUnbuildableDependency {
+
+    public function __construct(
+        public string $required
+    ) { }
+
+}
+
+/**
+ * 联合类型部分分支失败的非共享注入
+ */
+final class NonSharedUnionConsumer {
+
+    public function __construct(
+        public NonSharedProbe $shared,
+        #[NonShared]
+        public NonSharedUnbuildableDependency|NonSharedProbe $probe
+    ) { }
+
+}
+
+/**
+ * Setter 可变参数上的非共享标注
+ */
+final class NonSharedSetterVariadicConsumer {
+
+    /** @var array<int,NonSharedProbe> */
+    public array $probes=array();
+
+    #[AutowireSetter(NonSharedProbe::class)]
+    public function setProbe(#[NonShared] NonSharedProbe ...$probes): void {
+        $this->probes=$probes;
+    }
+
+}
+
+/**
+ * 非共享注入冲突的请求 DTO
+ */
+final class NonSharedConflictDto implements RequestDtoInterface {
+
+    public function __construct(
+        public string $name='World'
+    ) { }
+
+}
+
+/**
+ * 请求 DTO 非共享注入目标
+ */
+final class NonSharedDtoConsumer {
+
+    public function __construct(
+        #[NonShared]
+        public NonSharedConflictDto $dto
     ) { }
 
 }
@@ -497,6 +560,41 @@ class NonSharedInjectionTest extends TestCase {
 
         $this->assertNotSame($shared,$consumer->probe);
         $this->assertSame($shared,$consumer->probe->inner);
+    }
+
+    /**
+     * 测试联合类型分支失败不回滚外层已完成的登记
+     *
+     * @return void
+     */
+    public function testFailedUnionBranchKeepsOuterRegistrations(): void {
+        $consumer=App::get(NonSharedUnionConsumer::class);
+
+        $this->assertInstanceOf(NonSharedProbe::class,$consumer->probe);
+        $this->assertNotSame($consumer->shared,$consumer->probe);
+        $this->assertTrue(App::getInstance()->hasInstance(NonSharedProbe::class));
+        $this->assertSame($consumer->shared,App::get(NonSharedProbe::class));
+    }
+
+    /**
+     * 测试 Setter 可变参数上的非共享标注被拒绝
+     *
+     * @return void
+     */
+    public function testSetterVariadicIsRejected(): void {
+        $this->expectException(AutowireException::class);
+        App::get(NonSharedSetterVariadicConsumer::class);
+    }
+
+    /**
+     * 测试非共享与请求 DTO 冲突优先于请求检查
+     *
+     * @return void
+     */
+    public function testRequestDtoConflictIsReportedBeforeRequestCheck(): void {
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('NonShared');
+        App::get(NonSharedDtoConsumer::class);
     }
 
     /**

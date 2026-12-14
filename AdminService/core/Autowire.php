@@ -1141,6 +1141,11 @@ final class Autowire implements AutowireInterface {
                 'NonShared on parameter "'.$parameter->getName().'" of method "'.$method->getName().
                 '" of class "'.$ref->getName().'" only supports AutowireMode::Normal.',
             );
+        if($non_shared&&$parameter->isVariadic())
+            throw new AutowireException(
+                'NonShared cannot be used on variadic parameter "'.$parameter->getName().
+                '" of method "'.$method->getName().'" of class "'.$ref->getName().'".',
+            );
         if($mode===AutowireMode::Deferred) {
             $this->deferMethod($method,$instance,$ref,$parameter,$explicit_class,$kind);
             return;

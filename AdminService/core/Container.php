@@ -306,6 +306,10 @@ final class Container implements \base\Container {
                     continue;
                 // 类型收窄后再转字符串, 避免静态分析把 $type 当成接口实例
                 $dto_class=(string)$type;
+                if($param!==null&&NonSharedResolver::forParameter($param))
+                    throw new Exception(
+                        'Parameter "'.$param->getName().'" annotated with NonShared cannot use request DTO injection.'
+                    );
                 $request=$this->getBoundInstance(array(Request::class));
                 if(!$request instanceof Request)
                     throw new Exception('Request DTO "'.$dto_class.'" requires an active request.');
@@ -1106,7 +1110,9 @@ final class Container implements \base\Container {
                 $this->autowire->flushDeferred($key);
             return $object;
         } catch(\Throwable $e) {
-            $this->rollbackRootBuild($key);
+            // 嵌套失败可能被调用方恢复(如联合类型回落), 只回滚根构建
+            if($is_root)
+                $this->rollbackRootBuild($key);
             throw $e;
         } finally {
             if($is_root) {

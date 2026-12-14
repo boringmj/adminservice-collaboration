@@ -11,6 +11,7 @@ use base\Attribute\AutowireSetter;
 use base\Attribute\Config as ConfigAttribute;
 use base\Attribute\DtoArray as DtoArrayAttribute;
 use base\Attribute\MapFrom as MapFromAttribute;
+use base\Attribute\NonShared as NonSharedAttribute;
 use base\Attribute\RequestCacheScope as RequestCacheScopeAttribute;
 use base\Attribute\Scene as SceneAttribute;
 use base\Attribute\Source as SourceAttribute;
@@ -64,7 +65,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=9;
+    private const VERSION=10;
 
     /**
      * 反射缓存
@@ -685,6 +686,27 @@ final class ContainerMetadata {
                         'RequestCacheScope on promoted property "'.$property->getName().'" of class "'.$current->getName().
                         '" must be declared on the constructor parameter without #[AutowireProperty].'
                     );
+                if($this->hasAttribute($property,NonSharedAttribute::class)
+                    &&$this->hasAttribute($property,RequestCacheScopeAttribute::class))
+                    throw new \InvalidArgumentException(
+                        'NonShared cannot be combined with RequestCacheScope on property "'.$property->getName().
+                        '" of class "'.$current->getName().'".'
+                    );
+                if(!$property->isPromoted()
+                    &&$this->hasAttribute($property,NonSharedAttribute::class)
+                    &&(!$this->hasAttribute($property,AutowireProperty::class)
+                        ||$this->hasAttribute($property,ConfigAttribute::class)))
+                    throw new \InvalidArgumentException(
+                        'NonShared on property "'.$property->getName().'" of class "'.$current->getName().
+                        '" requires #[AutowireProperty] and cannot be combined with #[Config].'
+                    );
+                if($property->isPromoted()
+                    &&$this->hasAttribute($property,NonSharedAttribute::class)
+                    &&$this->hasAttribute($property,AutowireProperty::class))
+                    throw new \InvalidArgumentException(
+                        'NonShared on promoted property "'.$property->getName().'" of class "'.$current->getName().
+                        '" must be declared on the constructor parameter without #[AutowireProperty].'
+                    );
                 if($this->hasAttribute($property,ConfigAttribute::class)
                     ||$this->hasAttribute($property,AutowireProperty::class))
                     $properties[]=array(
@@ -779,6 +801,26 @@ final class ContainerMetadata {
         }
         $config=$this->configMeta($parameter);
         $request_cache_scope=RequestCacheScopeResolver::forParameter($parameter);
+        $non_shared=NonSharedResolver::forParameter($parameter);
+        if($non_shared) {
+            if($request_cache_scope!==null)
+                throw new \InvalidArgumentException(
+                    'NonShared cannot be combined with RequestCacheScope on parameter "'.$parameter->getName().'".'
+                );
+            if($parameter->isVariadic())
+                throw new \InvalidArgumentException(
+                    'NonShared cannot be used on variadic parameter "'.$parameter->getName().'".'
+                );
+            if($config!==null)
+                throw new \InvalidArgumentException(
+                    'NonShared cannot be combined with #[Config] on parameter "'.$parameter->getName().'".'
+                );
+            $declaring=$parameter->getDeclaringClass();
+            if($declaring!==null&&is_subclass_of($declaring->getName(),RequestDtoInterface::class))
+                throw new \InvalidArgumentException(
+                    'NonShared cannot be used on request DTO parameter "'.$parameter->getName().'".'
+                );
+        }
         if($request_cache_scope!==null) {
             if($parameter->isVariadic())
                 throw new \InvalidArgumentException(
@@ -807,7 +849,8 @@ final class ContainerMetadata {
             'dto_array'=>$dto_array,
             'source'=>$this->paramSourceMeta($parameter),
             'scene'=>$this->sceneMeta($parameter),
-            'request_cache_scope'=>$request_cache_scope
+            'request_cache_scope'=>$request_cache_scope,
+            'non_shared'=>$non_shared
         );
     }
 

@@ -94,6 +94,12 @@ final class Autowire implements AutowireInterface {
     private ?Closure $type_resolver=null;
 
     /**
+     * 非共享实例解析回调(签名: array<string> => ?object)
+     * @var (Closure(array<string>):?object)|null
+     */
+    private ?Closure $non_shared_resolver=null;
+
+    /**
      * 参数解析器(生命周期方法的形参按类型注入时复用同一套合并规则)
      * @var ArgumentResolverInterface|null
      */
@@ -173,6 +179,19 @@ final class Autowire implements AutowireInterface {
      */
     public function setTypeResolver(callable $resolver): void {
         $this->type_resolver=$resolver(...);
+    }
+
+    /**
+     * 设置非共享实例解析回调
+     *
+     * - 由容器回填; `#[NonShared]` 标注的注入点走该回调, 每次返回新实例
+     *
+     * @access public
+     * @param callable $resolver 回调(接收类型列表, 返回新实例或 null)
+     * @return void
+     */
+    public function setNonSharedResolver(callable $resolver): void {
+        $this->non_shared_resolver=$resolver(...);
     }
 
     /**
@@ -290,6 +309,21 @@ final class Autowire implements AutowireInterface {
             return ($this->instance_resolver)($class,$is_force,$flags);
         // 未回填回调时退化为无参实例化(与"容器未就绪"的旧行为一致)
         return $this->reflections->getClass($class)->newInstance();
+    }
+
+    /**
+     * 非共享解析: 每次返回一个新实例
+     *
+     * - 未回填回调(独立使用本组件)时返回 null, 由调用方按"无可注入类型"报错
+     *
+     * @access private
+     * @param array<string> $types 类型列表
+     * @return object|null
+     */
+    private function resolveNonShared(array $types): ?object {
+        if($this->non_shared_resolver===null)
+            return null;
+        return ($this->non_shared_resolver)($types);
     }
 
     /**
@@ -527,6 +561,7 @@ final class Autowire implements AutowireInterface {
      * @param ?string $explicit_class 显式标注的类名
      * @param AutowireMode $mode 注入模式
      * @param array<mixed> $flags 标识(请不要传入该参数,该参数主要用于防止依赖注入死循环)
+     * @param bool $non_shared 是否要求独立实例
      * @throws AutowireException
      * @return object
      */
@@ -535,7 +570,8 @@ final class Autowire implements AutowireInterface {
         ReflectionClass $ref,
         ?string $explicit_class=null,
         AutowireMode $mode=AutowireMode::Normal,
-        array &$flags=[]
+        array &$flags=[],
+        bool $non_shared=false
     ): object {
         try {
             // 获取属性的类型
@@ -581,7 +617,9 @@ final class Autowire implements AutowireInterface {
                     foreach($type_array as $t) {
                         if(is_a($explicit_class,$t,true)) {
                             // 直接注入并跳出循环
-                            return $this->resolveInstance($explicit_class,false,$flags);
+                            return $non_shared
+                                ?$this->nonSharedValue(array($explicit_class),$parameter,$ref)
+                                :$this->resolveInstance($explicit_class,false,$flags);
                         }
                     }
                     // 显式指定的类与声明类型不兼容: 不能静默改注入另一个实现
@@ -591,7 +629,9 @@ final class Autowire implements AutowireInterface {
                     );
                 }
                 // 未声明类型: 使用显式类
-                return $this->resolveInstance($explicit_class,false,$flags);
+                return $non_shared
+                    ?$this->nonSharedValue(array($explicit_class),$parameter,$ref)
+                    :$this->resolveInstance($explicit_class,false,$flags);
             }
             // 判断允许的类型是否为空
             if(empty($type_array))
@@ -600,6 +640,15 @@ final class Autowire implements AutowireInterface {
                 '" has no type declaration and no class name is specified.',
             );
             // 如果没有指定类名,则按可解析性选择类型分支
+            if($non_shared) {
+                $instance=$this->resolveNonShared($type_array);
+                if($instance!==null)
+                    return $instance;
+                throw new AutowireException(
+                    'No injectable type found for parameter "'.$parameter->getName().'" of class "'.
+                    $ref->getName().'".',
+                );
+            }
             if($this->type_resolver!==null) {
                 $instance=($this->type_resolver)($type_array,$flags);
                 if($instance!==null)
@@ -645,6 +694,26 @@ final class Autowire implements AutowireInterface {
                 $e
             );
         }
+    }
+
+    /**
+     * 非共享解析结果(不可解析时抛异常)
+     *
+     * @access private
+     * @param array<string> $types 类型列表
+     * @param ReflectionProperty|ReflectionParameter $parameter 注入目标
+     * @param ReflectionClass<object> $ref 目标对象反射类
+     * @return object
+     * @throws AutowireException 没有可注入类型
+     */
+    private function nonSharedValue(array $types,ReflectionProperty|ReflectionParameter $parameter,ReflectionClass $ref): object {
+        $instance=$this->resolveNonShared($types);
+        if($instance!==null)
+            return $instance;
+        throw new AutowireException(
+            'No injectable type found for parameter "'.$parameter->getName().'" of class "'.
+            $ref->getName().'".',
+        );
     }
 
     /**
@@ -781,6 +850,7 @@ final class Autowire implements AutowireInterface {
             $explicit_class=$autowire_attr->getName();
             $mode=$autowire_attr->getMode();
             $scope=RequestCacheScopeResolver::forProperty($property);
+            $non_shared=NonSharedResolver::forProperty($property);
             if($property->isPromoted()&&$scope!==null)
                 throw new AutowireException(
                     'RequestCacheScope on promoted property "'.$property->getName().'" of class "'.$ref->getName().
@@ -789,6 +859,21 @@ final class Autowire implements AutowireInterface {
             if($scope!==null&&$mode!==AutowireMode::Normal)
                 throw new AutowireException(
                     'RequestCacheScope on property "'.$property->getName().'" of class "'.$ref->getName().
+                    '" only supports AutowireMode::Normal.',
+                );
+            if($scope!==null&&$non_shared)
+                throw new AutowireException(
+                    'Property "'.$property->getName().'" of class "'.$ref->getName().
+                    '" cannot be annotated with both NonShared and RequestCacheScope.',
+                );
+            if($property->isPromoted()&&$non_shared)
+                throw new AutowireException(
+                    'NonShared on promoted property "'.$property->getName().'" of class "'.$ref->getName().
+                    '" must be declared on the constructor parameter without #[AutowireProperty].',
+                );
+            if($non_shared&&$mode!==AutowireMode::Normal)
+                throw new AutowireException(
+                    'NonShared on property "'.$property->getName().'" of class "'.$ref->getName().
                     '" only supports AutowireMode::Normal.',
                 );
             if($mode===AutowireMode::Deferred) {
@@ -800,7 +885,8 @@ final class Autowire implements AutowireInterface {
                 $ref,
                 $explicit_class,
                 $mode,
-                $flags
+                $flags,
+                $non_shared
             );
             if($scope!==null)
                 $make_object=$this->scopeRequestCache(
@@ -855,6 +941,11 @@ final class Autowire implements AutowireInterface {
                     if(RequestCacheScopeResolver::forParameter($param)!==null)
                         throw new AutowireException(
                             'RequestCacheScope cannot be combined with #[Config] on parameter "'.$param->getName().
+                            '" of method "'.$method->getName().'" of class "'.$ref->getName().'".',
+                        );
+                    if(NonSharedResolver::forParameter($param))
+                        throw new AutowireException(
+                            'NonShared cannot be combined with #[Config] on parameter "'.$param->getName().
                             '" of method "'.$method->getName().'" of class "'.$ref->getName().'".',
                         );
                     $types=$this->arguments->getStandardTypes($this->reflectionTypeToArray($param->getType(),false));
@@ -1034,16 +1125,27 @@ final class Autowire implements AutowireInterface {
         $explicit_class=$attribute->getName();
         $mode=$attribute->getMode();
         $scope=RequestCacheScopeResolver::forParameter($parameter);
+        $non_shared=NonSharedResolver::forParameter($parameter);
         if($scope!==null&&$mode!==AutowireMode::Normal)
             throw new AutowireException(
                 'RequestCacheScope on parameter "'.$parameter->getName().'" of method "'.$method->getName().
+                '" of class "'.$ref->getName().'" only supports AutowireMode::Normal.',
+            );
+        if($scope!==null&&$non_shared)
+            throw new AutowireException(
+                'Parameter "'.$parameter->getName().'" of method "'.$method->getName().'" of class "'.
+                $ref->getName().'" cannot be annotated with both NonShared and RequestCacheScope.',
+            );
+        if($non_shared&&$mode!==AutowireMode::Normal)
+            throw new AutowireException(
+                'NonShared on parameter "'.$parameter->getName().'" of method "'.$method->getName().
                 '" of class "'.$ref->getName().'" only supports AutowireMode::Normal.',
             );
         if($mode===AutowireMode::Deferred) {
             $this->deferMethod($method,$instance,$ref,$parameter,$explicit_class,$kind);
             return;
         }
-        $value=$this->getReflectionPropertyValue($parameter,$ref,$explicit_class,$mode,$flags);
+        $value=$this->getReflectionPropertyValue($parameter,$ref,$explicit_class,$mode,$flags,$non_shared);
         if($scope!==null)
             $value=$this->scopeRequestCache(
                 $value,

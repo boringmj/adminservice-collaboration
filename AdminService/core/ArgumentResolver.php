@@ -69,6 +69,12 @@ final class ArgumentResolver implements ArgumentResolverInterface {
     private ?Closure $instance_resolver=null;
 
     /**
+     * 非共享实例解析回调(签名: array<string> $types => ?object)
+     * @var (Closure(array<string>):?object)|null
+     */
+    private ?Closure $non_shared_resolver=null;
+
+    /**
      * 请求 DTO 装配回调(签名: array<string> $types, ReflectionParameter|null $param => ?object)
      * @var (Closure(array<string>,ReflectionParameter|null):?object)|null
      */
@@ -118,6 +124,19 @@ final class ArgumentResolver implements ArgumentResolverInterface {
      */
     public function setInstanceResolver(callable $resolver): void {
         $this->instance_resolver=$resolver(...);
+    }
+
+    /**
+     * 设置非共享实例解析回调
+     *
+     * - 由容器回填; `#[NonShared]` 标注的形参走该回调, 每次返回新实例
+     *
+     * @access public
+     * @param callable $resolver 回调(接收类型数组, 返回新实例或 null)
+     * @return void
+     */
+    public function setNonSharedResolver(callable $resolver): void {
+        $this->non_shared_resolver=$resolver(...);
     }
 
     /**
@@ -226,8 +245,17 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 :RequestCacheScopeResolver::forParameter($param);
             if($request_cache_scope!==null&&!is_string($request_cache_scope))
                 throw new Exception('RequestCacheScope metadata is invalid for parameter "'.$param->getName().'".');
+            $non_shared=$meta!==null&&array_key_exists('non_shared',$meta)
+                ?(bool)$meta['non_shared']
+                :NonSharedResolver::forParameter($param);
+            if($non_shared&&$request_cache_scope!==null)
+                throw new Exception(
+                    'Parameter "'.$param->getName().'" cannot be annotated with both NonShared and RequestCacheScope.'
+                );
             if($is_variadic&&$request_cache_scope!==null)
                 throw new Exception('Variadic parameter "'.$param->getName().'" cannot be annotated with RequestCacheScope.');
+            if($is_variadic&&$non_shared)
+                throw new Exception('Variadic parameter "'.$param->getName().'" cannot be annotated with NonShared.');
             // 判断参数类型是否为可变参数
             if($is_variadic) {
                 $numeric_args=array_values(array_filter($args,'is_numeric',ARRAY_FILTER_USE_KEY));
@@ -260,6 +288,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             }
             // 先尝试在参数数组通过参数名查找
             if(array_key_exists($name,$args)) {
+                if($non_shared)
+                    throw new Exception('Parameter "'.$param->getName().'" annotated with NonShared cannot receive an explicit value.');
                 if($request_cache_scope!==null)
                     throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot receive an explicit value.');
                 if($this->isValidType($args[$name],$types)) {
@@ -276,6 +306,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             }
             // 判断是否存在顺位参数
             if(array_key_exists($arg_count,$args)) {
+                if($non_shared)
+                    throw new Exception('Parameter "'.$param->getName().'" annotated with NonShared cannot receive an explicit value.');
                 if($request_cache_scope!==null)
                     throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot receive an explicit value.');
                 if($this->isValidType($args[$arg_count],$types)) {
@@ -295,6 +327,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             if($allow_config) {
                 $config=$meta!==null?$this->configFromMeta($meta['config'],$param):$this->configAttribute($param);
                 if($config!==null) {
+                    if($non_shared)
+                        throw new Exception('Parameter "'.$param->getName().'" annotated with NonShared cannot use #[Config] injection.');
                     if($request_cache_scope!==null)
                         throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot use #[Config] injection.');
                     $params_temp[]=$this->configValue($config,$types,$has_default?$default:null);
@@ -305,6 +339,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             if($this->dto_resolver!==null) {
                 $dto=($this->dto_resolver)($types,$param);
                 if($dto!==null) {
+                    if($non_shared)
+                        throw new Exception('Parameter "'.$param->getName().'" annotated with NonShared cannot use request DTO injection.');
                     if($request_cache_scope!==null)
                         throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot use request DTO injection.');
                     $params_temp[]=$dto;
@@ -313,7 +349,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             }
             // 获取第一个可实例化的类
             try {
-                $real_class=$this->resolveInstance($types,$param);
+                $real_class=$this->resolveInstance($types,$param,$non_shared);
             } catch(CircularDependencyException $e) {
                 if($request_cache_scope!==null)
                     throw $e;
@@ -745,12 +781,20 @@ final class ArgumentResolver implements ArgumentResolverInterface {
     /**
      * 按类型解析出一个实例(由容器回填的回调完成, 未回填时返回 null)
      *
+     * - `$non_shared` 为真时走非共享回调, 每次返回新实例
+     *
      * @access private
      * @param array<string> $types 类型数组
      * @param ReflectionParameter|null $param 当前形参(供容器识别可选自引用)
+     * @param bool $non_shared 是否要求独立实例
      * @return object|null
      */
-    private function resolveInstance(array $types,?ReflectionParameter $param=null): ?object {
+    private function resolveInstance(array $types,?ReflectionParameter $param=null,bool $non_shared=false): ?object {
+        if($non_shared) {
+            if($this->non_shared_resolver===null)
+                return null;
+            return ($this->non_shared_resolver)($types);
+        }
         if($this->instance_resolver===null)
             return null;
         return ($this->instance_resolver)($types,$param);

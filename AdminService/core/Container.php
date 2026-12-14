@@ -284,6 +284,13 @@ final class Container implements \base\Container {
                 throw $first_failure;
             return null;
         });
+        // 非共享注入: 跳过已登记实例与闭包绑定, 每次构建新对象(根对象不登记)
+        $this->arguments->setNonSharedResolver(function(array $types): ?object {
+            return $this->buildNonShared($types);
+        });
+        $this->autowire->setNonSharedResolver(function(array $types): ?object {
+            return $this->buildNonShared($types);
+        });
         // 请求 DTO 装配: 形参类型实现 `base\RequestDtoInterface` 时从当前请求数据构造, 不再走自动装配
         $this->arguments->setDtoResolver(function(array $types,?ReflectionParameter $param=null): ?object {
             foreach($types as $type) {
@@ -1350,6 +1357,45 @@ final class Container implements \base\Container {
             else
                 unset($this->build_stacks[$key]);
         }
+    }
+
+    /**
+     * 为注入点构建一个不登记的新实例
+     *
+     * - 跳过已登记实例; 接口 / 抽象类按现有规则取第一个可实例化实现类
+     * - 闭包绑定无法重建根对象, 直接报错(`factory()` 本身已是瞬态)
+     * - 新实例的依赖仍按正常规则解析并登记
+     *
+     * @access private
+     * @param array<string> $types 类型列表
+     * @return object|null 没有可实例化类型时返回 null
+     * @throws Exception|ReflectionException
+     */
+    private function buildNonShared(array $types): ?object {
+        $first_failure=null;
+        foreach($types as $type) {
+            if($type===''||$type==='NULL'||$type==='mixed')
+                continue;
+            // 闭包绑定必须先按解析后的名字判断: 接口绑定不会出现在实现类查找结果里
+            $resolved=$this->resolve($type);
+            if(isset($this->factory_container[$resolved]))
+                throw new Exception(
+                    'NonShared cannot be used with closure binding "'.$resolved.
+                    '"; use factory() for transient instances.'
+                );
+            try {
+                $real_class=$this->classes->getFirstInstantiableClass(array($type));
+                if($real_class===null)
+                    continue;
+                return $this->build($real_class);
+            } catch(Exception|ReflectionException|\ArgumentCountError $e) {
+                $first_failure??=$e;
+                continue;
+            }
+        }
+        if($first_failure!==null)
+            throw $first_failure;
+        return null;
     }
 
     /**

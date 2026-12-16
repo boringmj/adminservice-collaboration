@@ -125,7 +125,7 @@ class ConfigInjectionTest extends TestCase {
     /**
      * 测试自相矛盾的标注直接报错(fail-fast, 不再静默忽略)
      *
-     * - `#[Config]` 与 `#[AutowireProperty]` / `#[AutowireSetter]` / `#[AutowireLifecycle]` / `#[AutowireMethod]` 同挂一处
+     * - `#[Config]` 与 `#[AutowireProperty]` / `#[AutowireSetter]` / `#[PostConstruct]` 同挂一处
      * - 此前: 前两者静默忽略 Autowire*, 第三者会把方法**调用两次**
      *
      * @return void

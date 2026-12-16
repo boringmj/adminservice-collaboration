@@ -16,12 +16,11 @@ use AdminService\RequestCacheScopeResolver;
 use AdminService\RequestContext;
 use AdminService\Runtime;
 use AdminService\exception\AutowireException;
-use base\Attribute\AutowireLifecycle;
-use base\Attribute\AutowireMethod;
 use base\Attribute\AutowireMode;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
 use base\Attribute\Config;
+use base\Attribute\PostConstruct;
 use base\Attribute\RequestCacheScope;
 use base\RequestCacheInterface;
 use ReflectionClass;
@@ -104,7 +103,7 @@ final class RequestCacheMethodScopeTarget {
 
     public RequestCacheInterface $cache;
 
-    #[AutowireMethod(RequestCacheInterface::class)]
+    #[AutowireSetter(RequestCacheInterface::class)]
     public function setCache(#[RequestCacheScope] RequestCacheInterface $cache): void {
         $this->cache=$cache;
     }
@@ -118,7 +117,7 @@ final class RequestCacheLifecycleScopeTarget {
 
     public RequestCacheInterface $cache;
 
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function init(#[RequestCacheScope] RequestCacheInterface $cache): void {
         $this->cache=$cache;
     }

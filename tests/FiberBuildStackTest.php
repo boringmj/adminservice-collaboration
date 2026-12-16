@@ -6,9 +6,9 @@ use PHPUnit\Framework\TestCase;
 
 use AdminService\Container;
 use AdminService\exception\AutowireException;
-use base\Attribute\AutowireLifecycle;
 use base\Attribute\AutowireMode;
 use base\Attribute\AutowireProperty;
+use base\Attribute\AutowireSetter;
 use Fiber;
 
 /**
@@ -44,6 +44,8 @@ class FiberBuildStackTest extends TestCase {
     /**
      * 测试延迟任务队列不被其它 Fiber 刷新
      *
+     * 挂起点在第一个延迟 Setter 内, 挂起时第二个延迟任务仍在队列。
+     *
      * @return void
      */
     public function testDeferredQueueIsNotFlushedByAnotherFiber(): void {
@@ -54,16 +56,17 @@ class FiberBuildStackTest extends TestCase {
         });
         $holder->start();
         $this->assertInstanceOf(FiberQueuedHolder::class,FiberQueuedHolder::$instance);
-        $this->assertNull(FiberQueuedHolder::$instance->value);
+        $this->assertNotNull(FiberQueuedHolder::$instance->first);
+        $this->assertNull(FiberQueuedHolder::$instance->second);
 
         $builder=new Fiber(function() use($container): object {
             return $container->make(FiberValue::class);
         });
         $builder->start();
-        $this->assertNull(FiberQueuedHolder::$instance->value,'其它 Fiber 的根构建不应刷新本执行流的延迟任务');
+        $this->assertNull(FiberQueuedHolder::$instance->second,'其它 Fiber 的根构建不应刷新本执行流的延迟任务');
 
         $holder->resume();
-        $this->assertInstanceOf(FiberValue::class,FiberQueuedHolder::$instance->value);
+        $this->assertInstanceOf(FiberValue::class,FiberQueuedHolder::$instance->second);
     }
 
     /**
@@ -102,16 +105,35 @@ final class FiberQueuedHolder {
 
     public static ?self $instance=null;
 
-    #[AutowireProperty(FiberValue::class,mode:AutowireMode::Deferred)]
-    public ?FiberValue $value=null;
+    public ?FiberValue $first=null;
+
+    public ?FiberValue $second=null;
 
     public function __construct() {
         self::$instance=$this;
     }
 
-    #[AutowireLifecycle]
-    public function hold(): void {
+    /**
+     * 第一个延迟 Setter: 挂起时第二个延迟任务仍在队列
+     *
+     * @param FiberValue $value 依赖
+     * @return void
+     */
+    #[AutowireSetter(FiberValue::class,mode:AutowireMode::Deferred)]
+    public function setFirst(FiberValue $value): void {
+        $this->first=$value;
         Fiber::suspend('held');
+    }
+
+    /**
+     * 第二个延迟 Setter
+     *
+     * @param FiberValue $value 依赖
+     * @return void
+     */
+    #[AutowireSetter(FiberValue::class,mode:AutowireMode::Deferred)]
+    public function setSecond(FiberValue $value): void {
+        $this->second=$value;
     }
 
 }

@@ -9,7 +9,7 @@ use AdminService\Container;
 use AdminService\Exception;
 use AdminService\exception\CircularDependencyException;
 use Tests\Fixtures\ConcreteService;
-use base\Attribute\AutowireLifecycle;
+use base\Attribute\PostConstruct;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
 use base\Container as ContainerContract;
@@ -470,7 +470,7 @@ final class ClosureFactoryAutowireTarget {
      * @param ConcreteService $dependency 依赖
      * @return void
      */
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function boot(ConcreteService $dependency): void {
         $this->lifecycle_called=true;
         $this->lifecycle_dependency=$dependency;

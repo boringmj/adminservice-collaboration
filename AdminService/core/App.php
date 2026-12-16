@@ -237,7 +237,7 @@ final class App {
     /**
      * 瞬态闭包工厂绑定: 每次解析都调用
      *
-     * - 工厂返回值执行属性 / Setter / 生命周期方法完整装配
+     * - 工厂返回值执行属性 / Setter / 初始化方法完整装配
      *
      * @access public
      * @param string $abstract 抽象类或接口名(或任意绑定名)

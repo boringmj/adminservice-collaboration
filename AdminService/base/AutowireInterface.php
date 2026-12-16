@@ -5,8 +5,8 @@ namespace base;
 /**
  * 自动装配契约
  *
- * - 职责: 按 `#[AutowireProperty]` / `#[AutowireSetter]` / `#[AutowireLifecycle]` / `#[AutowireMethod]` 装配对象
- * - 注入模式由目标注解的 `AutowireMode` 参数指定; 延迟任务需由调用方在根对象登记后刷新
+ * - 职责: 按 `#[AutowireProperty]` / `#[AutowireSetter]` / `#[PostConstruct]` 装配对象
+ * - 注入模式由目标注解的 `AutowireMode` 参数指定; 延迟与初始化任务需由调用方在根对象登记后刷新
  * - 契约供自定义构建流程使用; 默认装配由框架容器完成
  * - 契约层不得引用实现层
  *
@@ -17,7 +17,7 @@ namespace base;
 interface AutowireInterface {
 
     /**
-     * 自动装配对象(属性 → Setter → 生命周期方法)
+     * 自动装配对象(属性 → Setter → 登记初始化方法任务)
      *
      * @access public
      * @param object $instance 待装配的对象实例

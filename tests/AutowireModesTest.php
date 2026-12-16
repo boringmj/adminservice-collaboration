@@ -11,11 +11,10 @@ use AdminService\Exception;
 use AdminService\exception\AutowireException;
 use Fiber;
 use base\Attribute\Config as ConfigAttribute;
-use base\Attribute\AutowireLifecycle;
-use base\Attribute\AutowireMethod;
 use base\Attribute\AutowireMode;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
+use base\Attribute\PostConstruct;
 use base\ProxyInterface;
 
 /**
@@ -23,8 +22,7 @@ use base\ProxyInterface;
  *
  * - `AutowireMode::Deferred`: 根对象登记后统一刷新, 可消解属性循环依赖
  * - `AutowireMode::Proxy`: 严格校验声明类型, 无参代理复用容器实例
- * - `AutowireLifecycle` 与单依赖 `AutowireMethod` 的职责分离
- * - 旧 `bool` / 无 `name` 写法的过渡兼容
+ * - 单依赖方法注入统一由 `#[AutowireSetter]` 承担, 构造后初始化使用 `#[PostConstruct]`
  */
 class AutowireModesTest extends TestCase {
 
@@ -297,46 +295,6 @@ class AutowireModesTest extends TestCase {
     }
 
     /**
-     * 无 name 的 AutowireMethod 必须报错, 生命周期钩子改用 AutowireLifecycle
-     * @return void
-     */
-    public function testAutowireMethodWithoutNameIsRejected(): void {
-        $this->expectException(AutowireException::class);
-        $this->expectExceptionMessage('without a name');
-        App::make(LegacyLifecycleConsumer::class);
-    }
-
-    /**
-     * 生命周期注解与单依赖方法注解不能同挂一处
-     * @return void
-     */
-    public function testLifecycleAndMethodAnnotationsConflict(): void {
-        $this->expectException(AutowireException::class);
-        $this->expectExceptionMessage('both #[AutowireLifecycle] and #[AutowireMethod]');
-        App::make(LifecycleMethodConflictConsumer::class);
-    }
-
-    /**
-     * Setter 注解与生命周期注解不能同挂一处
-     * @return void
-     */
-    public function testSetterAndLifecycleAnnotationsConflict(): void {
-        $this->expectException(AutowireException::class);
-        $this->expectExceptionMessage('both #[AutowireSetter] and #[AutowireLifecycle]');
-        App::make(SetterLifecycleConflictConsumer::class);
-    }
-
-    /**
-     * Setter 与单依赖方法不能同挂一处
-     * @return void
-     */
-    public function testSetterAndMethodAnnotationsConflict(): void {
-        $this->expectException(AutowireException::class);
-        $this->expectExceptionMessage('both #[AutowireSetter] and #[AutowireMethod]');
-        App::make(SetterMethodConflictConsumer::class);
-    }
-
-    /**
      * 无类型属性 + 显式类名 + Proxy 正常工作
      * @return void
      */
@@ -361,7 +319,7 @@ class AutowireModesTest extends TestCase {
     }
 
     /**
-     * Setter / 单依赖方法的代理注入正常工作
+     * Setter 与非 set 前缀单依赖方法的代理注入正常工作
      * @return void
      */
     public function testSetterAndMethodProxyInjectionWorks(): void {
@@ -388,16 +346,6 @@ class AutowireModesTest extends TestCase {
     }
 
     /**
-     * 单依赖方法声明为具体类型时, Proxy 必须报错
-     * @return void
-     */
-    public function testProxyMethodRejectsIncompatibleType(): void {
-        $this->expectException(AutowireException::class);
-        $this->expectExceptionMessage('not compatible');
-        App::make(ProxyWrongMethodConsumer::class);
-    }
-
-    /**
      * 嵌套构建产生的延迟任务不提前刷新, 最外层完成后才执行
      * @return void
      */
@@ -408,10 +356,10 @@ class AutowireModesTest extends TestCase {
     }
 
     /**
-     * 生命周期方法的形参继续支持 #[Config]
+     * 初始化方法的形参继续支持 #[Config]
      * @return void
      */
-    public function testLifecycleParameterConfigStillWorks(): void {
+    public function testInitializerParameterConfigStillWorks(): void {
         $consumer=App::make(LifecycleConfigConsumer::class);
         $this->assertSame('.data.json',$consumer->ext);
     }
@@ -515,7 +463,7 @@ final class DeferredMethodConsumer {
      * @param DeferredMethodDependency $dependency 依赖
      * @return void
      */
-    #[AutowireMethod(DeferredMethodDependency::class,mode:AutowireMode::Deferred)]
+    #[AutowireSetter(DeferredMethodDependency::class,mode:AutowireMode::Deferred)]
     public function inject(DeferredMethodDependency $dependency): void {
         $this->dependency=$dependency;
         $this->called=true;
@@ -701,71 +649,6 @@ final class ProxyIntersectionConsumer {
 }
 
 /**
- * 旧生命周期依赖
- */
-final class LegacyLifecycleDependency {
-}
-
-/**
- * 无 name 的 AutowireMethod 错误写法
- */
-final class LegacyLifecycleConsumer {
-
-    /**
-     * 注入的依赖
-     * @var LegacyLifecycleDependency|null
-     */
-    public ?LegacyLifecycleDependency $dependency=null;
-
-    /**
-     * 无 name 的方法注入(应拒绝)
-     * @param LegacyLifecycleDependency $dependency 依赖
-     * @return void
-     */
-    #[AutowireMethod]
-    public function boot(LegacyLifecycleDependency $dependency): void {
-        $this->dependency=$dependency;
-    }
-
-}
-
-/**
- * 生命周期与单依赖方法冲突
- */
-final class LifecycleMethodConflictConsumer {
-
-    #[AutowireLifecycle]
-    #[AutowireMethod(DeferredMethodDependency::class)]
-    public function boot(): void {
-    }
-
-}
-
-/**
- * Setter 与生命周期冲突
- */
-final class SetterLifecycleConflictConsumer {
-
-    #[AutowireSetter(DeferredSetterDependency::class)]
-    #[AutowireLifecycle]
-    public function setDependency(DeferredSetterDependency $dependency): void {
-    }
-
-}
-
-/**
- * Setter 与单依赖方法冲突
- */
-final class SetterMethodConflictConsumer {
-
-    #[AutowireSetter(DeferredSetterDependency::class)]
-    #[AutowireMethod(DeferredMethodDependency::class)]
-    public function inject(): void {
-    }
-
-}
-
-/**
  * 无类型代理属性
  */
 final class UntypedProxyConsumer {
@@ -809,7 +692,7 @@ final class ProxySetterConsumer {
 }
 
 /**
- * 代理单依赖方法消费者
+ * 代理单依赖方法消费者(方法名不限 set 前缀)
  */
 final class ProxyMethodConsumer {
 
@@ -824,8 +707,8 @@ final class ProxyMethodConsumer {
      * @param DynamicProxy $target 代理
      * @return void
      */
-    #[AutowireMethod(ProxyIdentityTarget::class,mode:AutowireMode::Proxy)]
-    public function setTarget(DynamicProxy $target): void {
+    #[AutowireSetter(ProxyIdentityTarget::class,mode:AutowireMode::Proxy)]
+    public function injectTarget(DynamicProxy $target): void {
         $this->target=$target;
     }
 
@@ -837,17 +720,6 @@ final class ProxyMethodConsumer {
 final class ProxyWrongSetterConsumer {
 
     #[AutowireSetter(ProxyIdentityTarget::class,mode:AutowireMode::Proxy)]
-    public function setTarget(ProxyIdentityTarget $target): void {
-    }
-
-}
-
-/**
- * 单依赖方法代理声明为具体类型的错误用例
- */
-final class ProxyWrongMethodConsumer {
-
-    #[AutowireMethod(ProxyIdentityTarget::class,mode:AutowireMode::Proxy)]
     public function setTarget(ProxyIdentityTarget $target): void {
     }
 
@@ -885,7 +757,7 @@ final class NestedDeferredRoot {
 }
 
 /**
- * 生命周期方法参数配置注入
+ * 初始化方法参数配置注入
  */
 final class LifecycleConfigConsumer {
 
@@ -896,11 +768,11 @@ final class LifecycleConfigConsumer {
     public ?string $ext=null;
 
     /**
-     * 生命周期方法
+     * 初始化方法
      * @param string $ext 配置值
      * @return void
      */
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function boot(#[ConfigAttribute('data.ext_name')] string $ext): void {
         $this->ext=$ext;
     }

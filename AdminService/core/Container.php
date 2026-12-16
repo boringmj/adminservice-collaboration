@@ -173,7 +173,7 @@ final class Container implements \base\Container {
     private ClassFinder $classes;
 
     /**
-     * 自动装配器(三路装配: 属性 / Setter / 生命周期方法)
+     * 自动装配器(三路装配: 属性 / Setter / 初始化方法)
      * @var Autowire
      */
     private Autowire $autowire;
@@ -193,7 +193,7 @@ final class Container implements \base\Container {
         $this->arguments=new ArgumentResolver($this->reflections,$this->metadata);
         $this->classes=new ClassFinder($this->reflections);
         $this->autowire=new Autowire($this->reflections,$this->metadata);
-        // 装配器: 类名解析 + 按类名装配实例 + 参数解析(生命周期方法注入) + 代理创建(注入容器)
+        // 装配器: 类名解析 + 按类名装配实例 + 参数解析(初始化方法注入) + 代理创建(注入容器)
         $this->autowire->setArgumentResolver($this->arguments);
         // 参数解析器: 配置项取值(接到"容器里登记的配置实例"; 组件因此既不依赖配置实现, 也不依赖配置门面)
         // - 只认**已登记**的实例(不构建类), 且按契约名与"别名解析后的实现类名"都查一遍(`getBoundInstance()`):
@@ -254,7 +254,7 @@ final class Container implements \base\Container {
             return $this->resolve($class);
         });
         // 参数解析器: 按类型解析出实例(先看容器里已有的实例, 再逐分支尝试可实例化的类交给容器装配)
-        // 构造参数与生命周期方法参数沿用当前执行流的构建栈
+        // 构造参数与初始化方法参数沿用当前执行流的构建栈
         $this->arguments->setInstanceResolver(function(array $types,?ReflectionParameter $param=null): ?object {
             $bound=$this->getBoundInstance($types);
             if($bound!==null)
@@ -290,6 +290,12 @@ final class Container implements \base\Container {
         });
         $this->autowire->setNonSharedResolver(function(array $types): ?object {
             return $this->buildNonShared($types);
+        });
+        // 初始化方法在根构建收尾执行, 延迟与初始化队列由容器统一刷新
+        $this->autowire->setExternalFlush(true);
+        // 延迟 Setter 方法体与初始化方法执行期间把对象类名压入构建栈, 方法内的容器调用保持嵌套语义
+        $this->autowire->setFrameResolver(function(string $class): ?Closure {
+            return $this->pushBuildFrame($class);
         });
         // 请求 DTO 装配: 形参类型实现 `base\RequestDtoInterface` 时从当前请求数据构造, 不再走自动装配
         $this->arguments->setDtoResolver(function(array $types,?ReflectionParameter $param=null): ?object {
@@ -607,7 +613,7 @@ final class Container implements \base\Container {
      * 获取对象(如果不存在则自动实例化)
      *
      * - 已登记的实例优先; 否则按绑定路径构建
-     * - **类路径**做完整装配(构造参数 / 属性 / Setter / 生命周期方法), 并登记解析结果
+     * - **类路径**做完整装配(构造参数 / 属性 / Setter / 初始化方法), 并登记解析结果
      * - **闭包工厂**由工厂负责构造, 容器校验类型后同样执行完整装配; `factory()` 瞬态结果不登记
      * - 与 `make()` 的区别只是语义命名: 两者都复用已登记实例; 要每次新建请用 `factory()` 或 `fresh()`
      * - `AutowireMode::Deferred` 的任务只在最外层成功后刷新; 嵌套构建不会提前执行
@@ -630,7 +636,7 @@ final class Container implements \base\Container {
      *
      * - 只用于**循环依赖**的回落: 构建栈里已经出现同一类时, 再递归会无限循环,
      *   这里给出一个"裸实例"让对象图能收口
-     * - 裸实例只执行无参构造, 不做属性 / Setter / 生命周期方法注入; 需要必填构造参数的类
+     * - 裸实例只执行无参构造, 不做属性 / Setter / 初始化方法注入; 需要必填构造参数的类
      *   会抛受控异常
      * - 正常构建路径请走 `makeInternal()` / `get()`
      *
@@ -705,7 +711,7 @@ final class Container implements \base\Container {
      * - 自动实例标记与延迟任务一并清空, 避免重新绑定误判旧缓存
      * - 请求级容器由 `Application::handle()` 在下一次请求开始时调用本方法
      * - 容器自身的登记会重新写回, 因此 `reset()` 后仍可按契约取到自身
-     * - 尚未执行的自动注入延迟任务会一并丢弃, 避免引用已清空的实例
+     * - 尚未执行的延迟注入与初始化任务会一并丢弃, 避免引用已清空的实例
      *
      * @access public
      * @return void
@@ -957,7 +963,7 @@ final class Container implements \base\Container {
      * 瞬态闭包工厂绑定
      *
      * - 每次 `get()` / `make()` / `fresh()` 都调用, 不写实例表
-     * - 工厂返回值会执行与类路径相同的完整自动装配(属性 / Setter / 生命周期方法)
+     * - 工厂返回值会执行与类路径相同的完整自动装配(属性 / Setter / 初始化方法)
      * - 工厂签名 `function(Container $container): object`
      *
      * @access public
@@ -1038,12 +1044,12 @@ final class Container implements \base\Container {
      *
      * - 类路径解析结果按真实类名登记, 因此同一实现**在每个容器实例内**只构建一次;
      *   闭包工厂按绑定语义缓存(`bind()` / `singleton()`)或每次调用(`factory()`)
-     * - 类路径与闭包工厂返回值都会执行属性 / Setter / 生命周期方法装配
+     * - 类路径与闭包工厂返回值都会执行属性 / Setter / 初始化方法装配
      * - `AutowireMode::Deferred` 的任务在根对象登记后刷新; 嵌套构建不会提前执行
      * - 根构建失败(包括延迟刷新失败)会回滚本轮新增的实例登记, 已有实例保持不变
      * - 依赖简单支持抽象类和接口,重复依赖可能会抛出找不到对象的异常,
      *   这种情况请先使用 App::instance(Class::class,new Class()) 添加到容器中
-     * - 循环依赖被截断时, 回落的实例不执行属性 / Setter / 生命周期方法注入;
+     * - 循环依赖被截断时, 回落的实例不执行属性 / Setter / 初始化方法注入;
      *   可选构造参数回落默认值 / null, 无法回落时抛 `CircularDependencyException`
      *
      * @access public
@@ -1061,7 +1067,7 @@ final class Container implements \base\Container {
     /**
      * 强制新建对象
      *
-     * - 跳过"复用已登记实例", 但仍做完整装配(属性 / Setter / 生命周期方法)
+     * - 跳过"复用已登记实例", 但仍做完整装配(属性 / Setter / 初始化方法)
      * - 传接口/抽象类名时同样强制新建查找到的实现类, 不复用该实现类的已登记实例
      * - 结果覆盖解析结果的登记(与 `make()` 一致); 接口 / 抽象类名已有实例登记时同步指向新实例
      * - 子容器刷新接口 / 抽象类登记时写入自身, 不修改父容器
@@ -1086,8 +1092,8 @@ final class Container implements \base\Container {
     /**
      * 执行一次根构建
      *
-     * - 根构建维护按执行流隔离的回滚日志、延迟任务刷新与元数据落盘; 嵌套构建不重复执行
-     * - `$build` 接收构建栈引用, 返回值原样返回
+     * - 根构建维护按执行流隔离的回滚日志、延迟与初始化任务刷新、元数据落盘; 嵌套构建不重复执行
+     * - `$build` 接收构建栈引用, 返回值原样返回; 延迟注入任务先于初始化任务执行
      *
      * @access private
      * @param callable(array<int,mixed>&,string):object $build 构建回调(构建栈引用与执行流标识)
@@ -1219,11 +1225,47 @@ final class Container implements \base\Container {
     }
 
     /**
+     * 压入执行用户代码的构建栈帧
+     *
+     * - 延迟 Setter 方法体与初始化方法在根构建收尾阶段执行, 此时构建栈已空;
+     *   不压帧时方法内的容器调用会被当成新的根构建, 覆盖回滚日志且自身重入无法截断
+     * - 帧在方法返回后弹出; 帧顶不匹配说明构建栈已损坏, 直接抛异常
+     * - 本执行流原本没有构建栈时(根构建外刷新)随帧一起移除
+     *
+     * @access private
+     * @param string $class 目标对象的类名
+     * @return Closure 弹出帧的回调
+     * @throws Exception 帧顶与压入的类名不匹配
+     */
+    private function pushBuildFrame(string $class): Closure {
+        $key=ExecutionFlow::key();
+        $existed=array_key_exists($key,$this->build_stacks);
+        if(!$existed)
+            $this->build_stacks[$key]=array();
+        $this->build_stacks[$key][]=$class;
+        return function() use($key,$class,$existed): void {
+            $stack=&$this->currentBuildStack($key);
+            $last=array_key_last($stack);
+            if($last===null)
+                throw new Exception(
+                    'Build stack frame missing while popping "'.$class.'".'
+                );
+            if($stack[$last]!==$class)
+                throw new Exception(
+                    'Build stack frame mismatch while popping "'.$class.'": top is "'.$stack[$last].'".'
+                );
+            array_pop($stack);
+            if(!$existed&&$stack===array())
+                unset($this->build_stacks[$key]);
+        };
+    }
+
+    /**
      * 调用闭包工厂构建对象
      *
      * - 工厂签名为 `function(Container $container): object`
      * - 返回值先做类型校验, 再执行与 `make()` 类路径相同的**全量自动装配**
-     *   (属性 / Setter / 生命周期方法); 工厂只负责构造, 装配仍由容器完成
+     *   (属性 / Setter / 初始化方法); 工厂只负责构造, 装配仍由容器完成
      * - `bind()` / `singleton()` 工厂首次成功后缓存; `factory()` 工厂不缓存
      * - 绑定名是类 / 接口时校验返回值类型; 任意字符串名允许返回任意对象
      *
@@ -1245,7 +1287,7 @@ final class Container implements \base\Container {
                 throw new Exception('Closure binding for "'.$name.'" must return an object.');
             if((class_exists($name)||interface_exists($name))&&!($object instanceof $name))
                 throw new Exception('Closure binding for "'.$name.'" must return an instance of "'.$name.'".');
-            // 工厂只负责构造; 属性 / Setter / 生命周期方法与类路径保持一致
+            // 工厂只负责构造; 属性 / Setter / 初始化方法与类路径保持一致
             $this->autowire->autowire($object,$flags);
         } finally {
             $last=array_key_last($flags);
@@ -1408,7 +1450,7 @@ final class Container implements \base\Container {
      * 构建一个新对象
      *
      * - 支持传入构造函数参数($args 中的关系型键按参数名赋值, 索引键按位置赋值)
-     * - 与 `new` 的区别: **会做完整装配**(属性 / Setter / 生命周期方法注入), 解决"带参构造静默少注入"的问题
+     * - 与 `new` 的区别: **会做完整装配**(属性 / Setter / 初始化方法注入), 解决"带参构造静默少注入"的问题
      * - 结果**本身不登记**到实例容器; 构造参数与属性依赖仍按 `make()` 解析并登记
      *   (要整体复用的场景请用 `get()` / `make()`)
      * - `AutowireMode::Deferred` 的任务在根构建完成后刷新; 被构建对象本身未登记,

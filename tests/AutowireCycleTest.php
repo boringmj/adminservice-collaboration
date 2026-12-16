@@ -10,7 +10,7 @@ use AdminService\App;
 use AdminService\Container;
 use AdminService\Exception;
 use AdminService\exception\CircularDependencyException;
-use base\Attribute\AutowireLifecycle;
+use base\Attribute\PostConstruct;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
 
@@ -131,7 +131,7 @@ class AutowireCycleTest extends TestCase {
     }
 
     /**
-     * 测试生命周期方法显式调用公共 API 时沿用当前构建栈
+     * 测试初始化方法显式调用公共 API 时沿用当前构建栈
      * @return void
      */
     public function testExplicitLifecycleRecursionIsCut(): void {
@@ -191,20 +191,20 @@ final class NullableSelfWithoutDefault {
 }
 
 /**
- * 生命周期方法显式调用公共容器的入口
+ * 初始化方法显式调用公共容器的入口
  */
 final class ExplicitLifecycleA {
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function boot(): void {
         App::fresh(ExplicitLifecycleB::class);
     }
 }
 
 /**
- * 生命周期方法内递归调用自身
+ * 初始化方法内递归调用自身
  */
 final class ExplicitLifecycleB {
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function boot(): void {
         App::fresh(ExplicitLifecycleB::class);
     }

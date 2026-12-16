@@ -19,8 +19,7 @@ use AdminService\DynamicProxy;
 use base\Attribute\AutowireMode;
 use base\Attribute\AutowireSetter;
 use base\Attribute\AutowireProperty;
-use base\Attribute\AutowireMethod;
-use base\Attribute\AutowireLifecycle;
+use base\Attribute\PostConstruct;
 use AdminService\exception\AutowireException;
 use AdminService\exception\CircularDependencyException;
 use AdminService\exception\ClassUnavailableException;
@@ -37,9 +36,9 @@ use function is_a;
 /**
  * 自动装配器
  *
- * - 装配入口: 属性(`#[AutowireProperty]`)、Setter(`#[AutowireSetter]`)、生命周期方法(`#[AutowireLifecycle]`)、
- *   单依赖方法(`#[AutowireMethod]`)
+ * - 装配入口: 属性(`#[AutowireProperty]`)、Setter(`#[AutowireSetter]`)、构造后初始化方法(`#[PostConstruct]`)
  * - 注入模式: `Normal` / `Proxy` / `Deferred`; 代理类型不兼容直接抛异常, 延迟任务在根对象登记后统一刷新
+ * - 初始化任务排在延迟注入任务之后, 同一对象的全部注入(含 Deferred)完成后才执行初始化
  * - 依赖方向: 本类**不依赖容器**; "类名解析(`getRealClass`)"与"按类名装配实例(`make`)"由容器以回调回填,
  *   于是 容器 → 装配器 是单向的
  * - 构建标识 `$flags` 仍以引用传递(防止依赖注入死循环), 与调用方共用同一份栈
@@ -59,8 +58,7 @@ final class Autowire implements AutowireInterface {
     private const AUTOWIRE_TARGET_ATTRIBUTES=array(
         AutowireProperty::class=>'#[AutowireProperty]',
         AutowireSetter::class=>'#[AutowireSetter]',
-        AutowireMethod::class=>'#[AutowireMethod]',
-        AutowireLifecycle::class=>'#[AutowireLifecycle]'
+        PostConstruct::class=>'#[PostConstruct]'
     );
 
     /**
@@ -100,7 +98,7 @@ final class Autowire implements AutowireInterface {
     private ?Closure $non_shared_resolver=null;
 
     /**
-     * 参数解析器(生命周期方法的形参按类型注入时复用同一套合并规则)
+     * 参数解析器(初始化方法的形参按类型注入时复用同一套合并规则)
      * @var ArgumentResolverInterface|null
      */
     private ?ArgumentResolverInterface $arguments=null;
@@ -124,6 +122,36 @@ final class Autowire implements AutowireInterface {
      * @var array<string,bool>
      */
     private array $flushing_deferred=array();
+
+    /**
+     * 各执行流的构造后初始化任务队列
+     *
+     * 任务排在延迟注入任务之后执行; 一个对象自身的全部注入(含 Deferred)完成后才执行它的初始化。
+     * @var array<string,array<int,Closure():void>>
+     */
+    private array $initializers=array();
+
+    /**
+     * 执行用户代码时压入构建栈帧的回调(签名: string $class => 弹出帧的回调或 null)
+     *
+     * 用于延迟 Setter 方法体与初始化方法: 执行期间压帧, 方法内的容器调用保持嵌套语义。
+     * @var (Closure(string):?Closure)|null
+     */
+    private ?Closure $frame_resolver=null;
+
+    /**
+     * 延迟与初始化任务是否由调用方(容器)统一刷新
+     *
+     * 容器回填 true, 由根构建收尾统一刷新; 默认 false, 最外层 autowire() 结束即刷新。
+     * @var bool
+     */
+    private bool $external_flush=false;
+
+    /**
+     * 当前装配调用深度(嵌套 autowire() 只在最外层刷新)
+     * @var int
+     */
+    private int $autowire_depth=0;
 
     /**
      * 构造方法
@@ -197,7 +225,7 @@ final class Autowire implements AutowireInterface {
     /**
      * 设置参数解析器
      *
-     * - 生命周期方法的形参"按类型注入"时复用参数解析器, 与构造函数注入保持同一套规则
+     * - 初始化方法的形参"按类型注入"时复用参数解析器, 与构造函数注入保持同一套规则
      * - 必须在调用 `autowire()` 之前回填
      *
      * @access public
@@ -209,11 +237,40 @@ final class Autowire implements AutowireInterface {
     }
 
     /**
-     * 刷新延迟注入队列
+     * 设置执行用户代码时的构建栈帧回调
+     *
+     * - 由容器回填; 延迟 Setter 方法体与初始化方法执行期间把对象类名压入构建栈,
+     *   方法内的容器调用保持嵌套语义, 自身重入仍被构建栈截断
+     * - 回调接收类名, 返回弹出栈帧的回调(null 表示不入栈)
+     *
+     * @access public
+     * @param callable $resolver 回调
+     * @return void
+     */
+    public function setFrameResolver(callable $resolver): void {
+        $this->frame_resolver=$resolver(...);
+    }
+
+    /**
+     * 设置延迟与初始化任务由调用方统一刷新
+     *
+     * - 容器回填 true: autowire() 不自行刷新, 由根构建收尾统一刷新
+     * - 默认 false: autowire() 结束即刷新, 独立使用时初始化方法无需调用方额外处理
+     *
+     * @access public
+     * @param bool $external 是否由调用方刷新
+     * @return void
+     */
+    public function setExternalFlush(bool $external): void {
+        $this->external_flush=$external;
+    }
+
+    /**
+     * 刷新延迟注入与初始化队列
      *
      * - 由容器在最外层构建成功、根对象登记之后调用
-     * - 任务执行期间追加的新任务会在同一轮继续处理
-     * - 任务抛异常时清空剩余队列, 避免失败请求的延迟任务污染后续请求
+     * - 先清空延迟注入队列, 再执行一条初始化任务; 初始化可能追加新任务, 每条执行前都先清空注入队列
+     * - 任务抛异常时清空剩余队列, 避免失败请求的任务污染后续请求
      *
      * @access public
      * @param string|null $key 执行流标识(null = 当前执行流)
@@ -225,21 +282,26 @@ final class Autowire implements AutowireInterface {
             return;
         $this->flushing_deferred[$key]=true;
         try {
-            $index=0;
-            while(array_key_exists($index,$this->deferred[$key]??array())) {
-                $task=$this->deferred[$key][$index];
-                unset($this->deferred[$key][$index]);
-                $index++;
+            while(true) {
+                while(($this->deferred[$key]??array())!==array()) {
+                    $task=array_shift($this->deferred[$key]);
+                    $task();
+                }
+                unset($this->deferred[$key]);
+                if(($this->initializers[$key]??array())===array())
+                    break;
+                $task=array_shift($this->initializers[$key]);
                 $task();
             }
         } finally {
             unset($this->deferred[$key]);
+            unset($this->initializers[$key]);
             unset($this->flushing_deferred[$key]);
         }
     }
 
     /**
-     * 清空尚未执行的延迟注入任务
+     * 清空尚未执行的延迟注入与初始化任务
      *
      * 根对象构建失败时由容器调用, 避免把半成品对象的任务留到后续请求。
      *
@@ -250,6 +312,7 @@ final class Autowire implements AutowireInterface {
     public function clearDeferred(?string $key=null): void {
         $key??=ExecutionFlow::key();
         unset($this->deferred[$key]);
+        unset($this->initializers[$key]);
     }
 
     /**
@@ -336,40 +399,49 @@ final class Autowire implements AutowireInterface {
      * @return void
      */
     public function autowire(object $instance,array &$flags=[]): void {
-        // 获取对象的反射
-        $ref=$this->reflections->getObject($instance);
-        if($this->metadata!==null) {
-            $meta=$this->metadata->getClass($ref->getName());
-            if($meta['properties']===array()&&$meta['setters']===array()&&$meta['methods']===array())
-                return;
-            $properties=array();
-            foreach($meta['properties'] as $property_meta) {
-                $declaring=$property_meta['declaring'];
-                $declaring_ref=$this->reflections->getClass($declaring);
-                if($declaring_ref->hasProperty($property_meta['name']))
-                    $properties[]=$declaring_ref->getProperty($property_meta['name']);
+        $outermost=$this->autowire_depth===0;
+        $this->autowire_depth++;
+        try {
+            // 获取对象的反射
+            $ref=$this->reflections->getObject($instance);
+            if($this->metadata!==null) {
+                $meta=$this->metadata->getClass($ref->getName());
+                if($meta['properties']!==array()||$meta['setters']!==array()||$meta['methods']!==array()) {
+                    $properties=array();
+                    foreach($meta['properties'] as $property_meta) {
+                        $declaring=$property_meta['declaring'];
+                        $declaring_ref=$this->reflections->getClass($declaring);
+                        if($declaring_ref->hasProperty($property_meta['name']))
+                            $properties[]=$declaring_ref->getProperty($property_meta['name']);
+                    }
+                    $setters=array();
+                    foreach($meta['setters'] as $name)
+                        $setters[]=$ref->getMethod($name);
+                    $methods=array();
+                    foreach($meta['methods'] as $name)
+                        $methods[]=$ref->getMethod($name);
+                    $this->autowireProperty($properties,$instance,$ref,$flags);
+                    $this->autowireSetter($setters,$instance,$ref,$flags);
+                    $this->autowireInitializer($methods,$instance,$ref);
+                }
+            } else {
+                // 获取类及父类声明的属性
+                $properties=$this->collectProperties($ref);
+                // 自动注入属性
+                $this->autowireProperty($properties,$instance,$ref,$flags);
+                // 获取类的所有方法
+                $methods=$ref->getMethods();
+                // 自动注入Setter方法
+                $this->autowireSetter($methods,$instance,$ref,$flags);
+                // 登记初始化方法任务(#[PostConstruct])
+                $this->autowireInitializer($methods,$instance,$ref);
             }
-            $setters=array();
-            foreach($meta['setters'] as $name)
-                $setters[]=$ref->getMethod($name);
-            $methods=array();
-            foreach($meta['methods'] as $name)
-                $methods[]=$ref->getMethod($name);
-            $this->autowireProperty($properties,$instance,$ref,$flags);
-            $this->autowireSetter($setters,$instance,$ref,$flags);
-            $this->autowireMethod($methods,$instance,$ref,$flags);
-            return;
+        } finally {
+            $this->autowire_depth--;
         }
-        // 获取类及父类声明的属性
-        $properties=$this->collectProperties($ref);
-        // 自动注入属性
-        $this->autowireProperty($properties,$instance,$ref,$flags);
-        // 获取类的所有方法
-        $methods=$ref->getMethods();
-        // 自动注入Setter方法
-        $this->autowireSetter($methods,$instance,$ref,$flags);
-        // 自动注入生命周期方法(#[AutowireLifecycle])与单依赖方法(#[AutowireMethod])
-        $this->autowireMethod($methods,$instance,$ref,$flags);
+        // 独立使用(无容器)时只在最外层装配成功后刷新; 容器路径由根构建收尾统一刷新
+        if($outermost&&!$this->external_flush)
+            $this->flushDeferred();
     }
 
     /**
@@ -768,7 +840,6 @@ final class Autowire implements AutowireInterface {
      * @param ReflectionClass<object> $ref 目标对象的反射类
      * @param ReflectionParameter $parameter 方法的唯一形参
      * @param ?string $explicit_class 显式类名
-     * @param 'setter'|'method' $kind 注解类别, 用于失败信息
      * @return void
      */
     private function deferMethod(
@@ -776,10 +847,10 @@ final class Autowire implements AutowireInterface {
         object $instance,
         ReflectionClass $ref,
         ReflectionParameter $parameter,
-        ?string $explicit_class,
-        string $kind='method'
+        ?string $explicit_class
     ): void {
-        $this->defer(function() use($method,$instance,$ref,$parameter,$explicit_class,$kind): void {
+        $this->defer(function() use($method,$instance,$ref,$parameter,$explicit_class): void {
+            $exit=null;
             try {
                 $flags=array();
                 $value=$this->getReflectionPropertyValue(
@@ -789,10 +860,12 @@ final class Autowire implements AutowireInterface {
                     AutowireMode::Normal,
                     $flags
                 );
+                // Setter 方法体属于用户代码: 压帧后方法内的容器调用保持嵌套语义
+                $exit=$this->frame_resolver!==null?($this->frame_resolver)($ref->getName()):null;
                 $method->invoke($instance,$value);
             } catch(\Throwable $e) {
                 throw new AutowireException(
-                    'Deferred injection failed for '.$kind.' "'.$method->getName().'" of class "'.
+                    'Deferred injection failed for setter "'.$method->getName().'" of class "'.
                     $ref->getName().'": '.$e->getMessage(),
                     0,
                     array(
@@ -802,8 +875,58 @@ final class Autowire implements AutowireInterface {
                     ),
                     $e
                 );
+            } finally {
+                if($exit!==null)
+                    $exit();
             }
         });
+    }
+
+    /**
+     * 登记初始化方法任务
+     *
+     * - 任务排在延迟注入任务之后, 由 `flushDeferred()` 统一执行
+     * - 执行期间压入构建栈帧(容器回填的回调), 方法内的容器调用保持嵌套语义
+     *
+     * @access private
+     * @param ReflectionMethod $method 方法
+     * @param object $instance 目标对象
+     * @param ReflectionClass<object> $ref 目标对象的反射类
+     * @param array<ReflectionParameter> $params 方法形参
+     * @return void
+     */
+    private function deferInitializer(
+        ReflectionMethod $method,
+        object $instance,
+        ReflectionClass $ref,
+        array $params
+    ): void {
+        $this->initializers[ExecutionFlow::key()][]=function() use($method,$instance,$ref,$params): void {
+            $exit=$this->frame_resolver!==null
+                ?($this->frame_resolver)($ref->getName())
+                :null;
+            try {
+                $args=$params===array()?array():$this->arguments->merge($params,array(),true);
+                $method->invokeArgs($instance,$args);
+            } catch(CircularDependencyException $e) {
+                // 循环依赖按异常类型驱动可选参数回落, 包裹成 AutowireException 会使回落失效
+                throw $e;
+            } catch(\Throwable $e) {
+                throw new AutowireException(
+                    'PostConstruct method "'.$method->getName().'" of class "'.$ref->getName().
+                    '" failed: '.$e->getMessage(),
+                    0,
+                    array(
+                        'method'=>$method->getName(),
+                        'class'=>$ref->getName()
+                    ),
+                    $e
+                );
+            } finally {
+                if($exit!==null)
+                    $exit();
+            }
+        };
     }
 
     /**
@@ -924,7 +1047,7 @@ final class Autowire implements AutowireInterface {
                 $config=$this->arguments?->configAttribute($method);
                 if($config!==null) {
                     // 一个方法上不能同时挂 #[Config] 与自动注入目标注解:
-                    // 前者是"注入配置值的 setter", 后者是"注入服务对象的 setter / 生命周期钩子", 语义冲突
+                    // 前者是"注入配置值的 setter", 后者是"注入服务对象的 setter 或初始化方法", 语义冲突
                     $conflict=$this->findAutowireTargetAttribute($method);
                     if($conflict!==null)
                         throw new AutowireException(
@@ -960,13 +1083,12 @@ final class Autowire implements AutowireInterface {
                 $attributes=$method->getAttributes(AutowireSetter::class);
                 if(empty($attributes))
                     continue;
-                // 同一方法既当 Setter 又当生命周期钩子会被调用两次, 属自相矛盾, 直接报错
-                foreach(array(AutowireMethod::class=>'#[AutowireMethod]',AutowireLifecycle::class=>'#[AutowireLifecycle]') as $other=>$other_name)
-                    if($method->getAttributes($other)!==array())
-                        throw new AutowireException(
-                            'Method "'.$method->getName().'" of class "'.$ref->getName().
-                            '" cannot be annotated with both #[AutowireSetter] and '.$other_name.'.',
-                        );
+                // 同一方法既当 Setter 又当初始化方法会被重复处理, 属自相矛盾, 直接报错
+                if($method->getAttributes(PostConstruct::class)!==array())
+                    throw new AutowireException(
+                        'Method "'.$method->getName().'" of class "'.$ref->getName().
+                        '" cannot be annotated with both #[AutowireSetter] and #[PostConstruct].',
+                    );
                 // 判断参数是否为一个类名或接口名
                 $params=$method->getParameters();
                 if(count($params)!==1)
@@ -983,7 +1105,7 @@ final class Autowire implements AutowireInterface {
                     );
                 // 获取 AutowireSetter 实例并注入
                 $autowire_attr=$attributes[0]->newInstance();
-                $this->injectMethodDependency($method,$instance,$ref,$param,$autowire_attr,$flags,'setter');
+                $this->injectMethodDependency($method,$instance,$ref,$param,$autowire_attr,$flags);
             }
         } catch(CircularDependencyException $e) {
             // 循环依赖按异常类型驱动可选参数回落, 包裹成 AutowireException 会使回落失效
@@ -1002,84 +1124,42 @@ final class Autowire implements AutowireInterface {
     }
 
     /**
-     * 自动方法注入(生命周期钩子与单依赖方法)
+     * 自动初始化方法注入(构造后初始化)
      *
-     * - `#[AutowireLifecycle]`: 全部参数按类型注入, 与构造函数注入一致
-     * - `#[AutowireMethod(类名)]`: 单参数方法, 仅注入显式依赖, 支持 Proxy / Deferred
-     * - `#[AutowireMethod]` 必须显式给出依赖类名; 生命周期钩子请使用 `#[AutowireLifecycle]`
+     * - `#[PostConstruct]`: 方法在对象全部注入(含 Deferred)完成后调用; 形参按类型注入, 与构造函数注入一致, 形参上的 `#[Config]` 生效
+     * - 无参方法不需要参数解析器; 带参方法缺少解析器时直接抛异常
+     * - 本阶段只登记任务, 解析与调用由 `flushDeferred()` 统一执行
      *
-     * @access protected
-     * @param array<ReflectionMethod> $methods 需要注入方法的反射实例数组
+     * @access private
+     * @param array<ReflectionMethod> $methods 需要检查的方法反射实例数组
      * @param object $instance 需要注入方法的对象实例
      * @param ReflectionClass<object> $ref 需要注入方法的反射类实例
-     * @param array<mixed> $flags 标识(请不要传入该参数,该参数主要用于防止依赖注入死循环)
      * @throws AutowireException
      * @return void
      */
-    private function autowireMethod(
+    private function autowireInitializer(
         array $methods,
         object $instance,
-        ReflectionClass $ref,
-        array &$flags=[]
+        ReflectionClass $ref
     ): void {
         $method=null;
         try {
             foreach($methods as $method) {
-                $lifecycle_attributes=$method->getAttributes(AutowireLifecycle::class);
-                $attributes=$method->getAttributes(AutowireMethod::class);
-                // 生命周期钩子与单依赖方法不能落在同一个方法上, 否则语义与调用参数都不确定
-                if($lifecycle_attributes!==array()&&$attributes!==array())
+                if($method->getAttributes(PostConstruct::class)===array())
+                    continue;
+                // 防御性检查: autowireSetter() 已经拒绝 Setter + 初始化, 这里防止绕过入口
+                if($method->getAttributes(AutowireSetter::class)!==array())
                     throw new AutowireException(
                         'Method "'.$method->getName().'" of class "'.$ref->getName().
-                        '" cannot be annotated with both #[AutowireLifecycle] and #[AutowireMethod].',
+                        '" cannot be annotated with both #[AutowireSetter] and #[PostConstruct].',
                     );
-                if($lifecycle_attributes!==array()) {
-                    // 防御性检查: autowireSetter() 已经拒绝 Setter + 生命周期, 这里防止绕过入口
-                    if($method->getAttributes(AutowireSetter::class)!==array())
-                        throw new AutowireException(
-                            'Method "'.$method->getName().'" of class "'.$ref->getName().
-                            '" cannot be annotated with both #[AutowireSetter] and #[AutowireLifecycle].',
-                        );
-                    // 生命周期方法: 全部参数按类型注入; 无参方法不需要参数解析器
-                    $params=$method->getParameters();
-                    if($params===array()) {
-                        $args=array();
-                    } else {
-                        if($this->arguments===null)
-                            throw new AutowireException(
-                                'Method "'.$method->getName().'" of class "'.$ref->getName().
-                                '" uses #[AutowireLifecycle] but no ArgumentResolver is configured.',
-                            );
-                        $args=$this->arguments->merge($params,array(),true);
-                    }
-                } else {
-                    if(empty($attributes))
-                        continue;
-                    $autowire_attr=$attributes[0]->newInstance();
-                    $params=$method->getParameters();
-                    if($autowire_attr->getName()===null)
-                        throw new AutowireException(
-                            'Method "'.$method->getName().'" of class "'.$ref->getName().
-                            '" uses #[AutowireMethod] without a name; use #[AutowireLifecycle] for lifecycle hooks.',
-                        );
-                    if(count($params)!==1)
-                        throw new AutowireException(
-                            'Method "'.$method->getName().'" of class "'.$ref->getName().
-                            '" with explicit name must have exactly one parameter.',
-                        );
-                    // 形参上的 #[Config] 在"显式单依赖方法注入"路径不会被应用(静默失效), 直接报错
-                    if($this->arguments?->configAttribute($params[0])!==null)
-                        throw new AutowireException(
-                            'Parameter "'.$params[0]->getName().'" of method "'.$method->getName().
-                            '" of class "'.$ref->getName().
-                            '" is annotated with #[Config], which is not applied here: '.
-                            '#[AutowireMethod] injects an explicit service; use #[AutowireLifecycle] for config-driven lifecycle parameters.',
-                        );
-                    $this->injectMethodDependency($method,$instance,$ref,$params[0],$autowire_attr,$flags);
-                    continue;
-                }
-                // 调用生命周期方法
-                $method->invokeArgs($instance,$args);
+                $params=$method->getParameters();
+                if($params!==array()&&$this->arguments===null)
+                    throw new AutowireException(
+                        'Method "'.$method->getName().'" of class "'.$ref->getName().
+                        '" uses #[PostConstruct] but no ArgumentResolver is configured.',
+                    );
+                $this->deferInitializer($method,$instance,$ref,$params);
             }
         } catch(CircularDependencyException $e) {
             // 循环依赖按异常类型驱动可选参数回落, 包裹成 AutowireException 会使回落失效
@@ -1107,9 +1187,8 @@ final class Autowire implements AutowireInterface {
      * @param object $instance 目标对象
      * @param ReflectionClass<object> $ref 目标对象的反射类
      * @param ReflectionParameter $parameter 方法的唯一形参
-     * @param AutowireSetter|AutowireMethod $attribute 注入注解
+     * @param AutowireSetter $attribute 注入注解
      * @param array<mixed> $flags 标识(请不要传入该参数,该参数主要用于防止依赖注入死循环)
-     * @param 'setter'|'method' $kind 注解类别, 用于延迟注入失败信息
      * @return void
      * @throws AutowireException
      */
@@ -1118,9 +1197,8 @@ final class Autowire implements AutowireInterface {
         object $instance,
         ReflectionClass $ref,
         ReflectionParameter $parameter,
-        AutowireSetter|AutowireMethod $attribute,
-        array &$flags,
-        string $kind='method'
+        AutowireSetter $attribute,
+        array &$flags
     ): void {
         $explicit_class=$attribute->getName();
         $mode=$attribute->getMode();
@@ -1147,7 +1225,7 @@ final class Autowire implements AutowireInterface {
                 '" of method "'.$method->getName().'" of class "'.$ref->getName().'".',
             );
         if($mode===AutowireMode::Deferred) {
-            $this->deferMethod($method,$instance,$ref,$parameter,$explicit_class,$kind);
+            $this->deferMethod($method,$instance,$ref,$parameter,$explicit_class);
             return;
         }
         $value=$this->getReflectionPropertyValue($parameter,$ref,$explicit_class,$mode,$flags,$non_shared);

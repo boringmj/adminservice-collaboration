@@ -33,7 +33,7 @@ use function var_export;
  * 容器反射元数据编译缓存测试
  *
  * - 无注解类不产生注入项
- * - 属性 / Setter / 生命周期方法 / 单依赖方法元数据可命中
+ * - 属性 / Setter / 初始化方法元数据可命中
  * - 方法参数描述符可命中, 容器装配行为不变
  */
 class ContainerCacheTest extends TestCase {
@@ -99,7 +99,8 @@ class ContainerCacheTest extends TestCase {
 
         $profile=$metadata->getClass(UserProfile::class);
         $this->assertSame(array(),$profile['properties']);
-        $this->assertEqualsCanonicalizing(array('init','boot'),$profile['methods']);
+        $this->assertEqualsCanonicalizing(array('init'),$profile['methods']);
+        $this->assertEqualsCanonicalizing(array('boot'),$profile['setters']);
 
         $consumer=$metadata->getClass(ConfigConsumer::class);
         $this->assertContains('ext_name',array_column($consumer['properties'],'name'));

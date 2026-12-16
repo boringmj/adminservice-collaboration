@@ -4,10 +4,9 @@ namespace AdminService;
 
 use AdminService\Cache\CompileStore;
 use AdminService\Runtime;
-use base\Attribute\AutowireLifecycle;
-use base\Attribute\AutowireMethod;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
+use base\Attribute\PostConstruct;
 use base\Attribute\Config as ConfigAttribute;
 use base\Attribute\DtoArray as DtoArrayAttribute;
 use base\Attribute\MapFrom as MapFromAttribute;
@@ -65,7 +64,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=10;
+    private const VERSION=11;
 
     /**
      * 反射缓存
@@ -723,8 +722,7 @@ final class ContainerMetadata {
             if($this->hasAttribute($method,ConfigAttribute::class)
                 ||$this->hasAttribute($method,AutowireSetter::class))
                 $setters[]=$name;
-            if($this->hasAttribute($method,AutowireMethod::class)
-                ||$this->hasAttribute($method,AutowireLifecycle::class))
+            if($this->hasAttribute($method,PostConstruct::class))
                 $methods[]=$name;
         }
         return array(

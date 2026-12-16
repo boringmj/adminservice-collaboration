@@ -28,7 +28,7 @@ abstract class Autowire {
      * @param AutowireMode $mode 注入模式
      *  - `Proxy` 需要 `$name` 不为 `null`
      *  - `Proxy` 需要属性/形参未声明类型, 或类型包含 `\base\ProxyInterface`
-     *  - `Deferred` 在根对象完成属性 / Setter / 生命周期装配后解析
+     *  - `Deferred` 在根对象完成属性 / Setter 装配后解析; 构造后初始化方法在全部延迟注入之后执行
      */
     public function __construct(
         ?string $name=null,

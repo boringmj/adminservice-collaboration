@@ -177,7 +177,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
      * 整理和合并参数
      *
      * - 合并顺序: 具名实参 → 顺位实参 → `#[Config]` 配置项(仅 `$allow_config` 为真)→ 请求 DTO 装配 → 按类型注入 → 形参默认值 → null
-     * - `$allow_config` 在容器构建对象、生命周期方法、控制器/函数调用时为真;
+     * - `$allow_config` 在容器构建对象、初始化方法、控制器/函数调用时为真;
      *   是否真正注入仍取决于形参上有没有显式 `#[Config]` —— **未标注**的控制器形参不会拿到配置值
      *
      * @access public

@@ -14,13 +14,12 @@ use AdminService\RequestCache;
 use AdminService\Runtime;
 use AdminService\exception\AutowireException;
 use AdminService\exception\CircularDependencyException;
-use base\Attribute\AutowireLifecycle;
-use base\Attribute\AutowireMethod;
 use base\Attribute\AutowireMode;
 use base\Attribute\AutowireProperty;
 use base\Attribute\AutowireSetter;
 use base\Attribute\Config;
 use base\Attribute\NonShared;
+use base\Attribute\PostConstruct;
 use base\Attribute\RequestCacheScope;
 use base\RequestDtoInterface;
 
@@ -242,7 +241,7 @@ final class NonSharedMethodConsumer {
 
     public NonSharedProbe $probe;
 
-    #[AutowireMethod(NonSharedProbe::class)]
+    #[AutowireSetter(NonSharedProbe::class)]
     public function setProbe(#[NonShared] NonSharedProbe $probe): void {
         $this->probe=$probe;
     }
@@ -256,7 +255,7 @@ final class NonSharedLifecycleConsumer {
 
     public NonSharedProbe $probe;
 
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function init(#[NonShared] NonSharedProbe $probe): void {
         $this->probe=$probe;
     }

@@ -8,7 +8,7 @@ use AdminService\Autowire;
 use AdminService\Container;
 use AdminService\ReflectionCache;
 use AdminService\exception\AutowireException;
-use base\Attribute\AutowireLifecycle;
+use base\Attribute\PostConstruct;
 use base\Attribute\AutowireProperty;
 
 /**
@@ -128,11 +128,11 @@ class AutowireDiagnosticsTest extends TestCase {
     }
 
     /**
-     * 测试无参生命周期方法不需要参数解析器
+     * 测试无参初始化方法不需要参数解析器
      *
      * @return void
      */
-    public function testParameterlessLifecycleDoesNotRequireArgumentResolver(): void {
+    public function testParameterlessInitializerDoesNotRequireArgumentResolver(): void {
         $autowire=new Autowire(new ReflectionCache());
         $target=new LifecycleTarget();
         $autowire->autowire($target);
@@ -140,11 +140,11 @@ class AutowireDiagnosticsTest extends TestCase {
     }
 
     /**
-     * 测试带参生命周期方法缺少参数解析器时抛出受控异常
+     * 测试带参初始化方法缺少参数解析器时抛出受控异常
      *
      * @return void
      */
-    public function testLifecycleWithoutArgumentResolverThrows(): void {
+    public function testInitializerWithoutArgumentResolverThrows(): void {
         $autowire=new Autowire(new ReflectionCache());
         $this->expectException(AutowireException::class);
         $this->expectExceptionMessage('no ArgumentResolver is configured');
@@ -216,7 +216,7 @@ final class LifecycleTarget {
 
     public bool $booted=false;
 
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function boot(): void {
         $this->booted=true;
     }
@@ -225,7 +225,7 @@ final class LifecycleTarget {
 
 final class LifecycleWithParamTarget {
 
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function boot(\stdClass $dependency): void {
     }
 

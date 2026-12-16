@@ -2,8 +2,8 @@
 
 namespace Tests\Fixtures;
 
-use base\Attribute\AutowireLifecycle;
-use base\Attribute\AutowireMethod;
+use base\Attribute\AutowireSetter;
+use base\Attribute\PostConstruct;
 
 /**
  * 模拟用户资料类(含生命周期方法注入)
@@ -11,19 +11,19 @@ use base\Attribute\AutowireMethod;
 class UserProfile {
 
     /**
-     * 用户名称(由 init 生命周期方法注入)
+     * 用户名称(由 init 初始化方法注入)
      * @var UserName|null
      */
     public $name;
 
     /**
-     * 用户状态(由 init 生命周期方法注入)
+     * 用户状态(由 init 初始化方法注入)
      * @var AbstractStatus|null
      */
     public $status;
 
     /**
-     * 是否已执行生命周期方法
+     * 是否已执行初始化方法
      * @var bool
      */
     public $booted=false;
@@ -35,14 +35,14 @@ class UserProfile {
     public $explicit;
 
     /**
-     * 生命周期方法: 构建后自动注入参数并调用
+     * 初始化方法: 对象装配完成后自动注入参数并调用
      *
      * @access public
      * @param UserName $name 用户名称
      * @param AbstractStatus $status 用户状态
      * @return void
      */
-    #[AutowireLifecycle]
+    #[PostConstruct]
     public function init(UserName $name,AbstractStatus $status): void {
         $this->name=$name;
         $this->status=$status;
@@ -50,13 +50,13 @@ class UserProfile {
     }
 
     /**
-     * 显式注入的生命周期方法(单参数无类型, 指定 name)
+     * 显式注入的单依赖方法(参数无类型, 指定 name)
      *
      * @access public
      * @param mixed $name 用户名称(由 name 指定注入)
      * @return void
      */
-    #[AutowireMethod(UserName::class)]
+    #[AutowireSetter(UserName::class)]
     public function boot($name): void {
         $this->explicit=$name;
     }

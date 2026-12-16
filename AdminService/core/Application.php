@@ -247,6 +247,7 @@ final class Application {
      * 校验绑定与别名目标
      *
      * - 别名目标允许是另一个别名/绑定名(链式), 不要求它本身是类
+     * - 自身映射(数值项与同键值绑定)不是链式引用: 必须真实存在, 并在此触发自动加载("强加载")
      *
      * @access private
      * @param array<string,class-string> $binds 绑定表
@@ -255,6 +256,9 @@ final class Application {
      * @throws Exception 目标不存在
      */
     private static function validateBindings(array $binds,array $aliases): void {
+        foreach($binds as $name=>$class)
+            if($name===$class&&!class_exists($class)&&!interface_exists($class))
+                throw new Exception('Class "'.$class.'" not found.');
         $known_names=array_merge(array_keys($binds),array_keys($aliases));
         foreach(array_merge($binds,$aliases) as $class)
             if(!in_array($class,$known_names,true)&&!class_exists($class)&&!interface_exists($class))

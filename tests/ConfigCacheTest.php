@@ -15,6 +15,10 @@ use AdminService\Config\Repository;
 use AdminService\Container;
 use AdminService\Runtime;
 use Tests\Fixtures\ConfigCacheAliasTarget;
+use Tests\Fixtures\ConfigClassLoadInitInterface;
+use Tests\Fixtures\ConfigClassLoadInitTarget;
+use Tests\Fixtures\ConfigClassLoadInterface;
+use Tests\Fixtures\ConfigClassLoadTarget;
 
 use function AdminService\env;
 use function AdminService\env_reset;
@@ -23,6 +27,7 @@ use function class_exists;
 use function clearstatcache;
 use function file_put_contents;
 use function getenv;
+use function interface_exists;
 use function is_dir;
 use function is_file;
 use function is_link;
@@ -632,6 +637,76 @@ class ConfigCacheTest extends TestCase {
                 putenv('ADMINSERVICE_TEST_ENV_CACHE='.$old_env_cache);
             Runtime::setPath($old_runtime);
             $this->removePath($dir);
+        }
+    }
+
+    /**
+     * 测试: 数值项 app.classes 在配置校验阶段强加载并可供接口解析
+     *
+     * @return void
+     */
+    public function testValidateConfigForceLoadsNumericAppClasses(): void {
+        $this->assertFalse(class_exists(ConfigClassLoadTarget::class,false),'前置条件: 目标类尚未加载');
+        $this->assertFalse(interface_exists(ConfigClassLoadInterface::class,false),'前置条件: 接口尚未加载');
+
+        $config=new Repository(array('app'=>array(
+            'classes'=>array(ConfigClassLoadTarget::class)
+        )));
+        Application::validateConfig($config);
+
+        $this->assertTrue(class_exists(ConfigClassLoadTarget::class,false));
+        $this->assertTrue(interface_exists(ConfigClassLoadInterface::class,false));
+        $container=new Container();
+        $this->assertInstanceOf(
+            ConfigClassLoadTarget::class,
+            $container->make(ConfigClassLoadInterface::class)
+        );
+    }
+
+    /**
+     * 测试: 数值项 app.classes 指向不存在的类时校验报错
+     *
+     * @return void
+     */
+    public function testValidateConfigRejectsMissingNumericAppClass(): void {
+        $missing='Tests\\Fixtures\\ConfigClassLoadMissing';
+        $this->expectException(\AdminService\Exception::class);
+        $this->expectExceptionMessage('Class "'.$missing.'" not found.');
+        Application::validateConfig(new Repository(array('app'=>array(
+            'classes'=>array($missing)
+        ))));
+    }
+
+    /**
+     * 测试: Application::init() 同样强加载数值项 app.classes
+     *
+     * @return void
+     */
+    public function testApplicationInitForceLoadsNumericAppClasses(): void {
+        $this->assertFalse(class_exists(ConfigClassLoadInitTarget::class,false),'前置条件: 目标类尚未加载');
+        $this->assertFalse(interface_exists(ConfigClassLoadInitInterface::class,false),'前置条件: 接口尚未加载');
+
+        $config=new Repository(array('app'=>array(
+            'classes'=>array(ConfigClassLoadInitTarget::class),
+            'param_cast'=>true
+        )));
+        $old_config=Config::repository();
+        $old_app=App::hasInstance()?App::getInstance():null;
+        try {
+            $container=new Container();
+            $application=new Application($container,$config);
+            $application->init();
+
+            $this->assertTrue(class_exists(ConfigClassLoadInitTarget::class,false));
+            $this->assertInstanceOf(
+                ConfigClassLoadInitTarget::class,
+                $container->make(ConfigClassLoadInitInterface::class)
+            );
+        } finally {
+            if($old_app!==null)
+                App::setInstance($old_app);
+            if($old_config!==null)
+                Config::setRepository($old_config);
         }
     }
 

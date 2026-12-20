@@ -9,17 +9,27 @@ use Throwable;
 
 use function array_key_exists;
 use function array_keys;
+use function bin2hex;
+use function chmod;
 use function dirname;
+use function fclose;
 use function file_get_contents;
-use function file_put_contents;
+use function fopen;
+use function fwrite;
 use function is_dir;
 use function is_file;
 use function json_decode;
 use function json_encode;
 use function json_last_error_msg;
+use function lstat;
 use function mkdir;
 use function preg_match;
+use function random_bytes;
+use function realpath;
+use function rename;
+use function stat;
 use function strlen;
+use function umask;
 use function unlink;
 
 
@@ -142,11 +152,17 @@ final class File {
     /**
      * 将缓存中的数据写入文件
      *
+     * - 先以独占方式创建同目录临时文件并校验长度, 再用 rename() 替换目标; 失败时清理临时文件并保留旧文件
+     * - 目标为符号链接时解析到实际文件, 保留链接本身; 无法解析的符号链接拒绝写入; 目标只读(模式位无写权限)时拒绝覆盖
+     * - 已有文件仅保留权限模式位, 不保留属主/属组/ACL/硬链接; Windows 目标被其他句柄占用时 rename() 可能失败并保留旧文件
+     *
      * @access private
      * @return void
      * @throws \AdminService\Exception
      */
     private function write(): void {
+        if(empty($this->file_path))
+            throw new Exception("File not saved, please use init() to initialize.",self::ERROR_SAVE_NOT_INITIALIZED);
         $data=json_encode($this->data);
         if($data===false)
             throw new Exception("File encode failed: $this->file_path, please check the file content.",self::ERROR_ENCODE_FAILED,array(
@@ -154,24 +170,76 @@ final class File {
                 'json_error'=>json_last_error_msg()
             ));
         $expected=strlen($data);
+        $target=$this->file_path;
+        $stat=@lstat($target);
+        if($stat!==false&&($stat['mode']&0170000)===0120000) {
+            $resolved=realpath($target);
+            if($resolved===false)
+                throw new Exception("File write failed: $this->file_path, cannot resolve symbolic link target.",self::ERROR_WRITE_FAILED,array(
+                    'file_path'=>$this->file_path
+                ));
+            $target=$resolved;
+            $stat=@stat($target);
+        }
+        $mode=null;
+        if($stat!==false&&($stat['mode']&0170000)===0100000) {
+            if(($stat['mode']&0222)===0)
+                throw new Exception("File write failed: $this->file_path, please check the file permission.",self::ERROR_WRITE_FAILED,array(
+                    'file_path'=>$this->file_path
+                ));
+            $mode=$stat['mode']&0777;
+        }
+        $temp=null;
+        $created=false;
         try {
-            $written=@file_put_contents($this->file_path,$data);
+            $temp=dirname($target).'/.filetmp_'.bin2hex(random_bytes(8));
+            $handle=@fopen($temp,'xb');
+            if($handle===false)
+                throw new Exception("File write failed: $this->file_path, please check the file or directory permission.",self::ERROR_WRITE_FAILED,array(
+                    'file_path'=>$this->file_path
+                ));
+            $created=true;
+            try {
+                if($mode!==null&&$mode!==(0666&~umask())) {
+                    if(!@chmod($temp,$mode))
+                        throw new Exception("File write failed: $this->file_path, please check the file permission.",self::ERROR_WRITE_FAILED,array(
+                            'file_path'=>$this->file_path,
+                            'temp_path'=>$temp
+                        ));
+                }
+                $written=@fwrite($handle,$data);
+            } finally {
+                $closed=@fclose($handle);
+            }
+            if(!$closed)
+                throw new Exception("File write failed: $this->file_path, please check the file or directory permission.",self::ERROR_WRITE_FAILED,array(
+                    'file_path'=>$this->file_path
+                ));
+            if($written===false)
+                throw new Exception("File write failed: $this->file_path, please check the file or directory permission.",self::ERROR_WRITE_FAILED,array(
+                    'file_path'=>$this->file_path
+                ));
+            if($written<$expected)
+                throw new Exception("File write incomplete: $this->file_path.",self::ERROR_PARTIAL_WRITE,array(
+                    'file_path'=>$this->file_path,
+                    'expected'=>$expected,
+                    'written'=>$written
+                ));
+            if(!@rename($temp,$target))
+                throw new Exception("File write failed: $this->file_path, please check the file permission or whether the target is locked.",self::ERROR_WRITE_FAILED,array(
+                    'file_path'=>$this->file_path,
+                    'temp_path'=>$temp
+                ));
         } catch(Throwable $e) {
+            if($created&&$temp!==null)
+                @unlink($temp);
+            if($e instanceof Exception)
+                throw $e;
             throw new Exception("File write failed: $this->file_path, please check the file permission.",self::ERROR_WRITE_FAILED,array(
                 'file_path'=>$this->file_path,
                 'exception'=>$e->getMessage()
             ));
         }
-        if($written===false)
-            throw new Exception("File write failed: $this->file_path, please check the file permission.",self::ERROR_WRITE_FAILED,array(
-                'file_path'=>$this->file_path
-            ));
-        if($written<$expected)
-            throw new Exception("File write incomplete: $this->file_path.",self::ERROR_PARTIAL_WRITE,array(
-                'file_path'=>$this->file_path,
-                'expected'=>$expected,
-                'written'=>$written
-            ));
     }
 
     /**

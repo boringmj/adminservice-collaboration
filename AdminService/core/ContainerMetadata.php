@@ -10,6 +10,7 @@ use base\Attribute\PostConstruct;
 use base\Attribute\Config as ConfigAttribute;
 use base\Attribute\DtoArray as DtoArrayAttribute;
 use base\Attribute\MapFrom as MapFromAttribute;
+use base\Attribute\MapTo as MapToAttribute;
 use base\Attribute\NonShared as NonSharedAttribute;
 use base\Attribute\RequestCacheScope as RequestCacheScopeAttribute;
 use base\Attribute\Scene as SceneAttribute;
@@ -18,7 +19,9 @@ use base\AbstractUploadFiles;
 use base\AbstractUploadFilesForm;
 use base\ConfigInterface;
 use base\RequestDtoInterface;
+use base\RequestDtoModelInterface;
 use base\RequestDtoSceneValidationInterface;
+use base\ResponseDtoModelInterface;
 use BackedEnum;
 use Closure;
 use ReflectionClass;
@@ -181,15 +184,19 @@ final class ContainerMetadata {
      *
      * @access public
      * @param ReflectionMethod $method 方法
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
      * @return array<array<string,mixed>>
      */
-    public function methodParams(ReflectionMethod $method): array {
+    public function methodParams(ReflectionMethod $method,?string $target_class=null): array {
+        if($method->isConstructor()&&$target_class!==null
+            &&$target_class!==$method->getDeclaringClass()->getName())
+            return $this->constructorParams($target_class);
         $class=$method->getDeclaringClass()->getName();
         $this->entry($class);
         $name=$method->getName();
         if(!isset($this->classes[$class]['params'][$name])
             ||!is_array($this->classes[$class]['params'][$name])) {
-            $this->classes[$class]['params'][$name]=$this->buildParams($method);
+            $this->classes[$class]['params'][$name]=$this->buildParams($method,$target_class??$class);
             $this->dirty=true;
         }
         return $this->classes[$class]['params'][$name];
@@ -225,18 +232,63 @@ final class ContainerMetadata {
         if(!isset($this->classes[$name]['params']['__construct'])
             ||!is_array($this->classes[$name]['params']['__construct'])) {
             $constructor=$reflection->getConstructor();
-            $params=$constructor===null?array():$this->buildParams($constructor);
+            $params=$constructor===null?array():$this->buildParams($constructor,$name);
             // 先校验再落盘, 不受支持的声明不写入缓存
-            if(is_subclass_of($name,RequestDtoInterface::class))
-                $this->assertDtoConstructorParams($name,$params);
+            $this->assertConstructorParams($name,$params);
             $this->classes[$name]['params']['__construct']=$params;
             $this->dirty=true;
             return $params;
         }
         $params=$this->classes[$name]['params']['__construct'];
-        if(is_subclass_of($name,RequestDtoInterface::class))
-            $this->assertDtoConstructorParams($name,$params);
+        $this->assertConstructorParams($name,$params);
         return $params;
+    }
+
+    /**
+     * 校验 DTO 构造函数参数声明
+     *
+     * - 请求 DTO 校验参数类型、请求键重复与模型属性重复映射
+     * - 响应模型绑定 DTO 校验可变参数与重复源键
+     *
+     * @access private
+     * @param class-string $class DTO 类名
+     * @param array<array<string,mixed>> $params 构造参数描述符
+     * @return void
+     * @throws Exception 存在不受支持的声明
+     */
+    private function assertConstructorParams(string $class,array $params): void {
+        if(is_subclass_of($class,RequestDtoInterface::class))
+            $this->assertDtoConstructorParams($class,$params);
+        if(is_subclass_of($class,ResponseDtoModelInterface::class))
+            $this->assertResponseDtoModelConstructorParams($class,$params);
+    }
+
+    /**
+     * 校验响应模型绑定 DTO 构造参数声明
+     *
+     * @access private
+     * @param class-string $class DTO 类名
+     * @param array<array<string,mixed>> $params 构造参数描述符
+     * @return void
+     * @throws Exception 可变参数或重复源键
+     */
+    private function assertResponseDtoModelConstructorParams(string $class,array $params): void {
+        $keys=array();
+        foreach($params as $meta) {
+            $name=(string)($meta['name']??'');
+            if(!empty($meta['is_variadic']))
+                throw new Exception(
+                    'Response DTO "'.$class.'" constructor parameter "'.$name.'" must not be variadic.'
+                );
+            $map=(string)($meta['map']??'');
+            $key=$map===''?$name:$map;
+            if(isset($keys[$key]))
+                throw new Exception(
+                    'Response DTO "'.$class.'" constructor parameter "'.$name.
+                    '" maps duplicate source key "'.$key.'".'
+                );
+            $keys[$key]=true;
+        }
     }
 
     /**
@@ -256,6 +308,7 @@ final class ContainerMetadata {
      */
     private function assertDtoConstructorParams(string $class,array $params): void {
         $keys=array();
+        $model_keys=array();
         foreach($params as $meta) {
             if(!empty($meta['is_variadic']))
                 throw new Exception(
@@ -271,6 +324,16 @@ final class ContainerMetadata {
                     '" maps duplicate request key "'.$key.'".'
                 );
             $keys[$key]=true;
+            if(is_subclass_of($class,RequestDtoModelInterface::class)) {
+                $map_to=(string)($meta['map_to']??'');
+                $model_key=$map_to===''?$name:$map_to;
+                if(isset($model_keys[$model_key]))
+                    throw new Exception(
+                        'Request DTO "'.$class.'" constructor parameters "'.$model_keys[$model_key].'" and "'.
+                        $name.'" map duplicate model attribute "'.$model_key.'".'
+                    );
+                $model_keys[$model_key]=$name;
+            }
             $dto_array=(string)($meta['dto_array']??'');
             if($dto_array!=='') {
                 $array_types=array();
@@ -476,11 +539,12 @@ final class ContainerMetadata {
                 $reflection=$this->reflections->getClass($class);
                 $this->getClass($class);
                 // DTO 类自身在此完成参数类型校验, 不受支持的声明让缓存构建失败
-                if(is_subclass_of($class,RequestDtoInterface::class))
+                if(is_subclass_of($class,RequestDtoInterface::class)
+                    ||is_subclass_of($class,ResponseDtoModelInterface::class))
                     $this->constructorParams($class);
                 $constructor=$reflection->getConstructor();
                 if($constructor!==null)
-                    $this->warmDtoTypes($this->methodParams($constructor));
+                    $this->warmDtoTypes($this->methodParams($constructor,$class));
                 if($methods===null) {
                     foreach($reflection->getMethods() as $method)
                         if($method->isPublic())
@@ -552,7 +616,7 @@ final class ContainerMetadata {
         $this->constructorParams($type);
         $constructor=$this->reflections->getClass($type)->getConstructor();
         if($constructor!==null)
-            $this->warmDtoTypes($this->methodParams($constructor),$seen);
+            $this->warmDtoTypes($this->methodParams($constructor,$type),$seen);
     }
 
     /**
@@ -754,12 +818,14 @@ final class ContainerMetadata {
      *
      * @access private
      * @param ReflectionFunctionAbstract $function 方法
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
      * @return array<array<string,mixed>>
      */
-    private function buildParams(ReflectionFunctionAbstract $function): array {
+    private function buildParams(ReflectionFunctionAbstract $function,?string $target_class=null): array {
+        $target_class??=($function instanceof ReflectionMethod?$function->getDeclaringClass()->getName():null);
         $params=array();
         foreach($function->getParameters() as $parameter)
-            $params[]=$this->parameterMeta($parameter);
+            $params[]=$this->parameterMeta($parameter,$target_class);
         return $params;
     }
 
@@ -768,9 +834,10 @@ final class ContainerMetadata {
      *
      * @access private
      * @param ReflectionParameter $parameter 参数
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
      * @return array<string,mixed>
      */
-    private function parameterMeta(ReflectionParameter $parameter): array {
+    private function parameterMeta(ReflectionParameter $parameter,?string $target_class=null): array {
         $types=explode('|',(string)$parameter->getType());
         $types=array_map(function(string $type): string {
             return $this->standardType($type);
@@ -798,6 +865,8 @@ final class ContainerMetadata {
             }
         }
         $config=$this->configMeta($parameter);
+        $map=$this->mapMeta($parameter,$target_class);
+        $map_to=$this->mapToMeta($parameter,$target_class);
         $request_cache_scope=RequestCacheScopeResolver::forParameter($parameter);
         $non_shared=NonSharedResolver::forParameter($parameter);
         if($non_shared) {
@@ -843,7 +912,8 @@ final class ContainerMetadata {
             'default'=>$default,
             'default_object'=>$default_object,
             'config'=>$config,
-            'map'=>$this->mapMeta($parameter),
+            'map'=>$map,
+            'map_to'=>$map_to,
             'dto_array'=>$dto_array,
             'source'=>$this->paramSourceMeta($parameter),
             'scene'=>$this->sceneMeta($parameter),
@@ -857,15 +927,92 @@ final class ContainerMetadata {
      *
      * @access private
      * @param ReflectionParameter $parameter 参数
-     * @return string 请求键名(空字符串表示使用参数名)
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
+     * @return string 源键名(请求 DTO 为请求键, 响应模型 DTO 为模型属性名; 空字符串表示使用参数名)
      * @throws \InvalidArgumentException 注解用于非 DTO 构造函数参数, 或键名无效
      */
-    private function mapMeta(ReflectionParameter $parameter): string {
+    private function mapMeta(ReflectionParameter $parameter,?string $target_class=null): string {
         $attributes=$parameter->getAttributes(MapFromAttribute::class);
         if($attributes===array())
             return '';
-        $this->assertDtoConstructorParameter($parameter,'MapFrom');
+        $this->assertMapFromParameter($parameter,$target_class);
         return $attributes[0]->newInstance()->getKey();
+    }
+
+    /**
+     * 校验 MapFrom 注解位置
+     *
+     * - 允许请求 DTO 构造函数参数
+     * - 允许响应模型绑定 DTO 构造函数参数(模型属性名映射)
+     *
+     * @access private
+     * @param ReflectionParameter $parameter 参数
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
+     * @return void
+     * @throws \InvalidArgumentException 注解位置不合法
+     */
+    private function assertMapFromParameter(ReflectionParameter $parameter,?string $target_class=null): void {
+        $function=$parameter->getDeclaringFunction();
+        $class=$function instanceof ReflectionMethod
+            ?($target_class??$function->getDeclaringClass()->getName())
+            :$target_class;
+        if(!($function instanceof ReflectionMethod)||!$function->isConstructor()||$class===null)
+            throw new \InvalidArgumentException(
+                'MapFrom is only supported on request DTO or response model DTO constructor parameters.'
+            );
+        if(!is_subclass_of($class,RequestDtoInterface::class)
+            &&!is_subclass_of($class,ResponseDtoModelInterface::class))
+            throw new \InvalidArgumentException(
+                'MapFrom is only supported on request DTO or response model DTO constructor parameters.'
+            );
+    }
+
+    /**
+     * 构建模型属性名映射元数据
+     *
+     * @access private
+     * @param ReflectionParameter $parameter 参数
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
+     * @return string 模型属性名(空字符串表示使用参数名)
+     * @throws \InvalidArgumentException 注解位置不合法或字段名无效
+     */
+    private function mapToMeta(ReflectionParameter $parameter,?string $target_class=null): string {
+        $attributes=$parameter->getAttributes(MapToAttribute::class);
+        if($attributes===array())
+            return '';
+        $this->assertMapToParameter($parameter,$target_class);
+        return $attributes[0]->newInstance()->getField();
+    }
+
+    /**
+     * 校验 MapTo 注解位置与字段名
+     *
+     * - 只允许请求模型绑定 DTO 的构造函数参数
+     * - 在元数据构建/预热期实例化注解, 提前暴露空名与首尾空白
+     *
+     * @access private
+     * @param ReflectionParameter $parameter 参数
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
+     * @return void
+     * @throws \InvalidArgumentException 注解位置不合法或字段名无效
+     */
+    private function assertMapToParameter(ReflectionParameter $parameter,?string $target_class=null): void {
+        $attributes=$parameter->getAttributes(MapToAttribute::class);
+        if($attributes===array())
+            return;
+        $function=$parameter->getDeclaringFunction();
+        $class=$function instanceof ReflectionMethod
+            ?($target_class??$function->getDeclaringClass()->getName())
+            :$target_class;
+        if(!($function instanceof ReflectionMethod)
+            ||!$function->isConstructor()
+            ||$class===null
+            ||!is_subclass_of($class,RequestDtoInterface::class)
+            ||!is_subclass_of($class,RequestDtoModelInterface::class))
+            throw new \InvalidArgumentException(
+                'MapTo is only supported on request model DTO constructor parameters.'
+            );
+        $attributes[0]->newInstance();
     }
 
     /**

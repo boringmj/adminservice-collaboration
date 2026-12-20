@@ -8,6 +8,8 @@ use app\demo\dto\RegisterDto;
 use app\demo\dto\SceneUserDto;
 use app\demo\dto\SourceDemoDto;
 use app\demo\dto\UploadDemoDto;
+use app\demo\dto\UserBindingRequestDto;
+use app\demo\dto\UserBindingResponseDto;
 use app\demo\dto\UserProfileDto;
 use app\demo\dto\UserSummaryDto;
 use base\Attribute\Produces;
@@ -82,6 +84,12 @@ class DtoDemo extends Controller {
                 'path'=>'/demo/dto/upload',
                 'body'=>'multipart/form-data, 文件字段 file',
                 'feature'=>'上传文件装配'
+            ),
+            array(
+                'method'=>'GET',
+                'path'=>'/demo/dto/model',
+                'query'=>'user_name=alice&age=20&status=1&token=ignored',
+                'feature'=>'DTO 与模型绑定: 请求 DTO 转为模型, 响应 DTO 从模型构造'
             )
         ));
     }
@@ -227,6 +235,23 @@ class DtoDemo extends Controller {
         foreach($form->file as $file)
             $names[]=$file->getName();
         return array('count'=>count($form->file),'names'=>$names);
+    }
+
+    /**
+     * DTO 与模型绑定
+     *
+     * - 请求 DTO 将 `user_name` 映射到 DTO 字段 `displayName`, 再通过 `#[MapTo('name')]` 写入模型属性 `name`
+     * - 响应 DTO 通过 `#[MapFrom('name')]` 从模型属性 `name` 读取到字段 `displayName`, 输出键仍为 `name`
+     * - `token` 不在 `User::$fillable` 中, 不进入模型属性
+     *
+     * @access public
+     * @param UserBindingRequestDto $form 请求参数
+     * @return UserBindingResponseDto
+     */
+    #[Route('GET','/demo/dto/model',name:'demo.dto.model')]
+    #[Produces('application/json')]
+    public function modelBinding(UserBindingRequestDto $form): UserBindingResponseDto {
+        return UserBindingResponseDto::fromModel($form->toModel());
     }
 
 }

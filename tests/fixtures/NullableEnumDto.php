@@ -2,7 +2,7 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 可空枚举字段的 DTO

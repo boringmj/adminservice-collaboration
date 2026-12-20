@@ -1,6 +1,6 @@
 <?php
 
-namespace base;
+namespace base\Dto;
 
 /**
  * 响应 DTO 序列化默认实现

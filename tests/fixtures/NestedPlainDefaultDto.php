@@ -2,7 +2,7 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 默认子对象参数没有对应属性的父对象

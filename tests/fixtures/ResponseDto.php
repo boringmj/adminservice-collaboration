@@ -2,8 +2,8 @@
 
 namespace Tests\Fixtures;
 
-use base\ResponseDtoInterface;
-use base\ResponseDtoTrait;
+use base\Dto\ResponseDtoInterface;
+use base\Dto\ResponseDtoTrait;
 
 /**
  * 响应 DTO 用例对象

@@ -2,9 +2,9 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
-use base\RequestDtoModelInterface;
-use base\RequestDtoModelTrait;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoModelInterface;
+use base\Dto\RequestDtoModelTrait;
 
 /**
  * 构造函数由父类声明且类本身未声明属性的请求 DTO 基类

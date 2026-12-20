@@ -2,10 +2,10 @@
 
 namespace Tests\Fixtures;
 
-use base\ResponseDtoInterface;
-use base\ResponseDtoModelInterface;
-use base\ResponseDtoModelTrait;
-use base\ResponseDtoTrait;
+use base\Dto\ResponseDtoInterface;
+use base\Dto\ResponseDtoModelInterface;
+use base\Dto\ResponseDtoModelTrait;
+use base\Dto\ResponseDtoTrait;
 
 /**
  * 构造函数使用大写 PARENT 类型的响应 DTO 用例

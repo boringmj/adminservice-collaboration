@@ -4,7 +4,7 @@ namespace Tests\Fixtures;
 
 use base\Attribute\Source;
 use base\Request;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 字段级数据区覆盖的请求对象

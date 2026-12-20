@@ -2,7 +2,7 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 使用自定义上传文件集合的请求对象

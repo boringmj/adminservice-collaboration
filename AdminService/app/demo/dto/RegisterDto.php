@@ -2,7 +2,7 @@
 
 namespace app\demo\dto;
 
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 注册请求 DTO

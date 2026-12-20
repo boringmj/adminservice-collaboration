@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\AbstractUploadFilesForm;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 含上传表单的请求对象

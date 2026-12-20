@@ -1,6 +1,6 @@
 <?php
 
-namespace base;
+namespace base\Dto;
 
 /**
  * 请求 DTO 契约

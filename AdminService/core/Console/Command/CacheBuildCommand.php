@@ -17,14 +17,21 @@ use AdminService\View\Source\FileSource;
 use base\AbstractCommand;
 use base\Console\InputInterface;
 use base\Console\OutputInterface;
+use base\Dto\ResponseDtoModelInterface;
 use InvalidArgumentException;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use ReflectionMethod;
+use ReflectionNamedType;
+use ReflectionUnionType;
+use ReflectionIntersectionType;
 use Throwable;
 
 use function array_key_exists;
+use function array_pop;
 use function array_unique;
 use function array_values;
+use function class_exists;
 use function count;
 use function implode;
 use function in_array;
@@ -33,7 +40,9 @@ use function is_dir;
 use function is_file;
 use function is_object;
 use function is_string;
+use function is_subclass_of;
 use function ltrim;
+use function method_exists;
 use function realpath;
 use function rtrim;
 use function str_contains;
@@ -532,16 +541,21 @@ final class CacheBuildCommand extends AbstractCommand {
                 $method=$handler[1]??null;
                 if(is_string($target)) {
                     $this->addClasses($classes,array($target));
-                    if(is_string($method))
+                    if(is_string($method)) {
                         $this->addWarmMethod($target,$method);
+                        $this->warmResponseDtoReturn($classes,$target,$method);
+                    }
                 } elseif(is_object($target)) {
                     $this->addClasses($classes,array($target::class));
-                    if(is_string($method))
+                    if(is_string($method)) {
                         $this->addWarmMethod($target::class,$method);
+                        $this->warmResponseDtoReturn($classes,$target::class,$method);
+                    }
                 }
             } elseif(is_object($handler)) {
                 $this->addClasses($classes,array($handler::class));
                 $this->addWarmMethod($handler::class,'__invoke');
+                $this->warmResponseDtoReturn($classes,$handler::class,'__invoke');
             }
             // 配置级与控制器 / 方法上的属性中间件
             foreach($route->compileControllerMiddlewares($this->config->get('middlewares.controller',array())) as $middleware)
@@ -550,6 +564,59 @@ final class CacheBuildCommand extends AbstractCommand {
                 $this->warmMiddleware($classes,$middleware);
         }
         return array_values(array_unique($classes));
+    }
+
+    /**
+     * 将处理器返回类型中的响应模型 DTO 加入预热类
+     *
+     * - 只收集实现 `ResponseDtoModelInterface` 的具体类
+     * - 联合 / 交叉返回类型逐个检查; `self` / `static` / `parent` 解析为处理器类及其父类
+     *
+     * @access private
+     * @param array<int,class-string> $classes 类名(引用)
+     * @param class-string $target 处理器类
+     * @param string $method 方法名
+     * @return void
+     */
+    private function warmResponseDtoReturn(array &$classes,string $target,string $method): void {
+        if(!method_exists($target,$method))
+            return;
+        try {
+            $reflection=new ReflectionMethod($target,$method);
+            $return=$reflection->getReturnType();
+        } catch(Throwable $e) {
+            return;
+        }
+        if($return===null)
+            return;
+        $declaring=$reflection->getDeclaringClass();
+        $stack=array($return);
+        $names=array();
+        while($stack!==array()) {
+            $current=array_pop($stack);
+            if($current instanceof ReflectionNamedType) {
+                $names[]=$current->getName();
+                continue;
+            }
+            if($current instanceof ReflectionUnionType||$current instanceof ReflectionIntersectionType) {
+                foreach($current->getTypes() as $member)
+                    $stack[]=$member;
+            }
+        }
+        foreach($names as $name) {
+            $lower=strtolower($name);
+            if($lower==='self'||$lower==='static')
+                $name=$declaring->getName();
+            elseif($lower==='parent') {
+                $parent=$declaring->getParentClass();
+                if($parent===false)
+                    continue;
+                $name=$parent->getName();
+            }
+            if(!class_exists($name)||!is_subclass_of($name,ResponseDtoModelInterface::class))
+                continue;
+            $this->addClasses($classes,array($name));
+        }
     }
 
     /**

@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\MapTo;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 继承构造函数上的 MapTo 请求 DTO 基类

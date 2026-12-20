@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\MapTo;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 未实现模型绑定契约但使用 MapTo 的请求 DTO 用例

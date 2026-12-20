@@ -2,8 +2,8 @@
 
 namespace app\demo\dto;
 
-use base\RequestDtoInterface;
-use base\RequestDtoValidationInterface;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoValidationInterface;
 
 /**
  * 联系人请求 DTO

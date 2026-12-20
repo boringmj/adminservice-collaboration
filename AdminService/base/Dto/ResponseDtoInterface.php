@@ -1,6 +1,6 @@
 <?php
 
-namespace base;
+namespace base\Dto;
 
 use JsonSerializable;
 

@@ -4,7 +4,7 @@ namespace Tests\Fixtures;
 
 use base\Attribute\Source;
 use base\Request;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 带字段级数据区的嵌套 DTO

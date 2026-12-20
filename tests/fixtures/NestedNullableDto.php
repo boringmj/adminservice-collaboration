@@ -2,7 +2,7 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 可空嵌套 DTO 的父对象

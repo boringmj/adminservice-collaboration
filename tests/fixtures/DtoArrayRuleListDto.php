@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\DtoArray;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 含带规则 DTO 数组的请求对象

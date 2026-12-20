@@ -2,8 +2,8 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
-use base\RequestDtoValidationInterface;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoValidationInterface;
 
 /**
  * 默认值需要参与校验的 DTO

@@ -9,7 +9,7 @@ use base\Attribute\Scene as SceneAttribute;
 use base\ConfigInterface;
 use base\ExecutionFlow;
 use base\Request;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 use ReflectionException;
 use AdminService\Dto\RequestDtoHydrator;
 use AdminService\Exception;
@@ -297,7 +297,7 @@ final class Container implements \base\Container {
         $this->autowire->setFrameResolver(function(string $class): ?Closure {
             return $this->pushBuildFrame($class);
         });
-        // 请求 DTO 装配: 形参类型实现 `base\RequestDtoInterface` 时从当前请求数据构造, 不再走自动装配
+        // 请求 DTO 装配: 形参类型实现 `base\Dto\RequestDtoInterface` 时从当前请求数据构造, 不再走自动装配
         $this->arguments->setDtoResolver(function(array $types,?ReflectionParameter $param=null): ?object {
             foreach($types as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed')
@@ -1380,7 +1380,7 @@ final class Container implements \base\Container {
             $constructor=$ref->getConstructor();
             if($constructor!==null) {
                 // 构造函数形参统一交给参数解析器(已登记实例优先 / 按类型装配 / #[Config] 配置项注入)
-                $args=$this->arguments->merge($constructor->getParameters(),array(),true);
+                $args=$this->arguments->merge($constructor->getParameters(),array(),true,null,$ref->getName());
                 // 传入构造函数参数实例化一个新的对象
                 $object=$ref->newInstanceArgs($args);
             } else
@@ -1502,7 +1502,7 @@ final class Container implements \base\Container {
                     $object=$ref->newInstance();
                 else {
                     $params=$constructor->getParameters();
-                    $args_temp=$this->arguments->merge($params,$args,true);
+                    $args_temp=$this->arguments->merge($params,$args,true,null,$ref->getName());
                     $object=$ref->newInstanceArgs($args_temp);
                 }
                 // 完整装配

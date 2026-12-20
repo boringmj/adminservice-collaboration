@@ -3,8 +3,8 @@
 namespace Tests\Fixtures;
 
 use base\AbstractUploadFiles;
-use base\RequestDtoInterface;
-use base\RequestDtoValidationInterface;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoValidationInterface;
 
 /**
  * 含单字段上传文件的请求对象

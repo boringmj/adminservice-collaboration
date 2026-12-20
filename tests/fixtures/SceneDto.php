@@ -2,8 +2,8 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
-use base\RequestDtoSceneValidationInterface;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoSceneValidationInterface;
 
 /**
  * 场景校验 DTO

@@ -21,6 +21,7 @@ use AdminService\View\Cache\FileCache;
 use AdminService\View\Compiler\PhpCompiler;
 use AdminService\View\Source\FileSource;
 use Tests\Fixtures\FirstMiddleware;
+use Tests\Fixtures\ModelBindingWarmController;
 use Tests\Fixtures\RouteCacheController;
 
 use function AdminService\env_reset;
@@ -649,6 +650,21 @@ class CacheCommandTest extends TestCase {
         $this->assertSame(0,$command->execute(new Input(array('container','--force')),$output));
         $this->assertFileExists($this->dir.'/cache/compile/container.cache.php');
         $this->assertStringContainsString('container',$output->stdout());
+    }
+
+    /**
+     * 测试容器预热校验处理器返回的响应模型 DTO
+     *
+     * @return void
+     */
+    public function testContainerWarmRejectsInvalidResponseDtoReturnType(): void {
+        file_put_contents($this->route_file,"<?php\n\nreturn function(\\AdminService\\Router\\Router \$router): void {\n"
+            ."    \$router->get('/warm',array(\\".ModelBindingWarmController::class."::class,'invalid'));\n"
+            ."};\n");
+        $command=new CacheBuildCommand(new Bootstrapper(),$this->config);
+        $output=Output::buffer();
+        $this->assertSame(1,$command->execute(new Input(array('container','--force')),$output));
+        $this->assertStringContainsString('容器预热失败',$output->stdout());
     }
 
     /**

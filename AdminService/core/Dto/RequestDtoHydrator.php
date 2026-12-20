@@ -11,9 +11,9 @@ use AdminService\ReflectionCache;
 use base\AbstractUploadFiles;
 use base\AbstractUploadFilesForm;
 use base\Request;
-use base\RequestDtoInterface;
-use base\RequestDtoSceneValidationInterface;
-use base\RequestDtoValidationInterface;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoSceneValidationInterface;
+use base\Dto\RequestDtoValidationInterface;
 use BackedEnum;
 use ReflectionMethod;
 
@@ -37,6 +37,7 @@ use function is_int;
 use function is_scalar;
 use function is_string;
 use function is_subclass_of;
+use function strtolower;
 use function var_export;
 
 /**
@@ -492,24 +493,25 @@ final class RequestDtoHydrator {
     private function castEnum(string $enum_class,mixed $value,string $name): array {
         if($value instanceof $enum_class)
             return array('ok'=>true,'value'=>$value);
+        $original=$value;
         $backing=(string)(new \ReflectionEnum($enum_class))->getBackingType();
         if($backing==='int') {
             if(is_string($value)) {
                 $int=$this->arguments->intFromString($value);
                 if($int===null)
-                    return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
+                    return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$original));
                 $value=$int;
             } elseif(!is_int($value))
-                return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
+                return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$original));
         } else {
             if(is_int($value))
                 $value=(string)$value;
             elseif(!is_string($value))
-                return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
+                return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$original));
         }
         $case=$enum_class::tryFrom($value);
         if($case===null)
-            return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$value));
+            return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$original));
         return array('ok'=>true,'value'=>$case);
     }
 
@@ -522,16 +524,24 @@ final class RequestDtoHydrator {
      * @return array<string>
      */
     private function resolveTypes(array $types,string $declaring): array {
-        if(!in_array('self',$types,true)&&!in_array('static',$types,true)&&!in_array('parent',$types,true))
+        $has_relative=false;
+        foreach($types as $type) {
+            if(in_array(strtolower($type),array('self','parent','static'),true)) {
+                $has_relative=true;
+                break;
+            }
+        }
+        if(!$has_relative)
             return $types;
         $reflection=$this->reflections->getClass($declaring);
         $resolved=array();
         foreach($types as $type) {
-            if($type==='self'||$type==='static') {
+            $lower=strtolower($type);
+            if($lower==='self'||$lower==='static') {
                 $resolved[]=$reflection->getName();
                 continue;
             }
-            if($type==='parent') {
+            if($lower==='parent') {
                 $parent=$reflection->getParentClass();
                 if($parent!==false) {
                     $resolved[]=$parent->getName();

@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\DtoArray;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * DtoArray 元素为接口的请求对象

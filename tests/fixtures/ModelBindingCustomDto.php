@@ -2,9 +2,9 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
-use base\RequestDtoModelInterface;
-use base\RequestDtoModelTrait;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoModelInterface;
+use base\Dto\RequestDtoModelTrait;
 
 /**
  * 自定义映射的请求 DTO 用例

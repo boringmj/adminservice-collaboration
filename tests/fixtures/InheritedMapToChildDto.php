@@ -2,9 +2,9 @@
 
 namespace Tests\Fixtures;
 
-use base\RequestDtoInterface;
-use base\RequestDtoModelInterface;
-use base\RequestDtoModelTrait;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoModelInterface;
+use base\Dto\RequestDtoModelTrait;
 
 /**
  * 继承带 MapTo 构造函数的模型绑定请求 DTO

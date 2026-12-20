@@ -5,7 +5,7 @@ namespace app\demo\dto;
 use base\Attribute\MapFrom;
 use base\Attribute\Source;
 use base\Request;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 字段级数据区请求 DTO

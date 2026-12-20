@@ -184,6 +184,26 @@ class ParamCastTest extends TestCase {
     }
 
     /**
+     * 测试换页符数值空白遵循 PHP 数值字符串规则
+     * @return void
+     */
+    public function testFormFeedNumericWhitespaceToInt(): void {
+        $target=new ParamCastTarget();
+        $this->assertSame(5,App::exec_class_function($target,'toInt',array('x'=>"\f5")));
+        $this->assertSame(5,App::exec_class_function($target,'unionIntFloat',array('x'=>"\f5")));
+    }
+
+    /**
+     * 测试 NUL 填充不视为数值空白
+     * @return void
+     */
+    public function testNullByteIsNotNumericWhitespace(): void {
+        $target=new ParamCastTarget();
+        $this->expectException(Exception::class);
+        App::exec_class_function($target,'toInt',array('x'=>"5\0"));
+    }
+
+    /**
      * 测试越界整数字符串不被夹取为 int
      *
      * @access public

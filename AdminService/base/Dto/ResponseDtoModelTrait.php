@@ -1,6 +1,6 @@
 <?php
 
-namespace base;
+namespace base\Dto;
 
 use BackedEnum;
 use InvalidArgumentException;
@@ -451,19 +451,20 @@ trait ResponseDtoModelTrait {
             throw new InvalidArgumentException(
                 'Response DTO "'.$dto_class.'" field "'.$field.'" type "'.$enum_class.'" must be a BackedEnum.'
             );
+        $original=$value;
         $backing=(string)(new ReflectionEnum($enum_class))->getBackingType();
         if($backing==='int') {
             if(is_string($value)) {
                 $int=self::intFromString($value);
                 if($int===null)
                     throw new InvalidArgumentException(
-                        'Response DTO "'.$dto_class.'" field "'.$field.'" value '.self::valueText($value).
+                        'Response DTO "'.$dto_class.'" field "'.$field.'" value '.self::valueText($original).
                         ' cannot be converted to "'.$enum_class.'".'
                     );
                 $value=$int;
             } elseif(!is_int($value)) {
                 throw new InvalidArgumentException(
-                    'Response DTO "'.$dto_class.'" field "'.$field.'" value '.self::valueText($value).
+                    'Response DTO "'.$dto_class.'" field "'.$field.'" value '.self::valueText($original).
                     ' cannot be converted to "'.$enum_class.'".'
                 );
             }
@@ -472,14 +473,14 @@ trait ResponseDtoModelTrait {
                 $value=(string)$value;
             elseif(!is_string($value))
                 throw new InvalidArgumentException(
-                    'Response DTO "'.$dto_class.'" field "'.$field.'" value '.self::valueText($value).
+                    'Response DTO "'.$dto_class.'" field "'.$field.'" value '.self::valueText($original).
                     ' cannot be converted to "'.$enum_class.'".'
                 );
         }
         $case=$enum_class::tryFrom($value);
         if($case===null)
             throw new InvalidArgumentException(
-                'Response DTO "'.$dto_class.'" field "'.$field.'" value '.self::valueText($value).
+                'Response DTO "'.$dto_class.'" field "'.$field.'" value '.self::valueText($original).
                 ' cannot be converted to "'.$enum_class.'".'
             );
         return $case;

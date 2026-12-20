@@ -3,9 +3,9 @@
 namespace Tests\Fixtures;
 
 use stdClass;
-use base\RequestDtoInterface;
-use base\RequestDtoModelInterface;
-use base\RequestDtoModelTrait;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoModelInterface;
+use base\Dto\RequestDtoModelTrait;
 
 /**
  * 绑定目标不是模型子类的请求 DTO 用例

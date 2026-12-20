@@ -21,7 +21,7 @@ use base\Attribute\Config;
 use base\Attribute\NonShared;
 use base\Attribute\PostConstruct;
 use base\Attribute\RequestCacheScope;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 非共享注入的探测目标

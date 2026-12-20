@@ -3,8 +3,8 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\MapFrom;
-use base\ResponseDtoInterface;
-use base\ResponseDtoTrait;
+use base\Dto\ResponseDtoInterface;
+use base\Dto\ResponseDtoTrait;
 
 /**
  * 继承构造函数上的 MapFrom 响应 DTO 基类

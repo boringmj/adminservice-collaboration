@@ -21,7 +21,7 @@ final class MapFrom {
     /**
      * 字段名首尾空白集合
      *
-     * - 包含 NUL 字节, 与默认 `trim()` 的空白集合一致
+     * - 包含 NUL 与换页符, 拒绝所有 PHP 空白字符填充
      * @var string
      */
     private const WHITESPACE=" \t\n\r\v\f\0";

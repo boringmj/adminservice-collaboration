@@ -3,10 +3,10 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\MapTo;
-use base\ResponseDtoInterface;
-use base\ResponseDtoModelInterface;
-use base\ResponseDtoModelTrait;
-use base\ResponseDtoTrait;
+use base\Dto\ResponseDtoInterface;
+use base\Dto\ResponseDtoModelInterface;
+use base\Dto\ResponseDtoModelTrait;
+use base\Dto\ResponseDtoTrait;
 
 /**
  * 响应 DTO 误用 MapTo 的用例

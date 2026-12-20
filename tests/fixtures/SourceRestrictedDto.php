@@ -4,7 +4,7 @@ namespace Tests\Fixtures;
 
 use base\Attribute\Source;
 use base\Request;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 只从查询串读取的 DTO

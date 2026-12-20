@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\Scene;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 请求 DTO 控制器

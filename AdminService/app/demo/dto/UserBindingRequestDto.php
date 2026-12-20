@@ -5,9 +5,9 @@ namespace app\demo\dto;
 use app\demo\model\User;
 use base\Attribute\MapFrom;
 use base\Attribute\MapTo;
-use base\RequestDtoInterface;
-use base\RequestDtoModelInterface;
-use base\RequestDtoModelTrait;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoModelInterface;
+use base\Dto\RequestDtoModelTrait;
 
 /**
  * 模型绑定请求 DTO 示例

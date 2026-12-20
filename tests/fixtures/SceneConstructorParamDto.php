@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\Scene;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 构造函数参数上的 Scene

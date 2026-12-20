@@ -3,8 +3,8 @@
 namespace app\demo\dto;
 
 use base\Attribute\MapFrom;
-use base\RequestDtoInterface;
-use base\RequestDtoValidationInterface;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoValidationInterface;
 
 /**
  * 分页请求 DTO

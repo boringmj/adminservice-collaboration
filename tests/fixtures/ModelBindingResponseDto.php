@@ -2,10 +2,10 @@
 
 namespace Tests\Fixtures;
 
-use base\ResponseDtoInterface;
-use base\ResponseDtoModelInterface;
-use base\ResponseDtoModelTrait;
-use base\ResponseDtoTrait;
+use base\Dto\ResponseDtoInterface;
+use base\Dto\ResponseDtoModelInterface;
+use base\Dto\ResponseDtoModelTrait;
+use base\Dto\ResponseDtoTrait;
 
 /**
  * 模型绑定响应 DTO 用例

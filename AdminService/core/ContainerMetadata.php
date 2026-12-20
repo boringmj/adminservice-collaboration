@@ -18,10 +18,10 @@ use base\Attribute\Source as SourceAttribute;
 use base\AbstractUploadFiles;
 use base\AbstractUploadFilesForm;
 use base\ConfigInterface;
-use base\RequestDtoInterface;
-use base\RequestDtoModelInterface;
-use base\RequestDtoSceneValidationInterface;
-use base\ResponseDtoModelInterface;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoModelInterface;
+use base\Dto\RequestDtoSceneValidationInterface;
+use base\Dto\ResponseDtoModelInterface;
 use BackedEnum;
 use Closure;
 use ReflectionClass;
@@ -49,6 +49,7 @@ use function is_subclass_of;
 use function ltrim;
 use function sha1_file;
 use function str_replace;
+use function strtolower;
 
 /**
  * 容器反射元数据缓存
@@ -67,7 +68,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=11;
+    private const VERSION=12;
 
     /**
      * 反射缓存
@@ -229,18 +230,19 @@ final class ContainerMetadata {
         $reflection=$this->reflections->getClass($class);
         $name=$reflection->getName();
         $this->entry($name);
+        $constructor=$reflection->getConstructor();
+        $declaring=$constructor===null?$name:$constructor->getDeclaringClass()->getName();
         if(!isset($this->classes[$name]['params']['__construct'])
             ||!is_array($this->classes[$name]['params']['__construct'])) {
-            $constructor=$reflection->getConstructor();
             $params=$constructor===null?array():$this->buildParams($constructor,$name);
             // 先校验再落盘, 不受支持的声明不写入缓存
-            $this->assertConstructorParams($name,$params);
+            $this->assertConstructorParams($name,$params,$declaring);
             $this->classes[$name]['params']['__construct']=$params;
             $this->dirty=true;
             return $params;
         }
         $params=$this->classes[$name]['params']['__construct'];
-        $this->assertConstructorParams($name,$params);
+        $this->assertConstructorParams($name,$params,$declaring);
         return $params;
     }
 
@@ -253,12 +255,13 @@ final class ContainerMetadata {
      * @access private
      * @param class-string $class DTO 类名
      * @param array<array<string,mixed>> $params 构造参数描述符
+     * @param class-string|null $declaring 构造函数声明类(继承构造函数时可能不是 DTO 类本身)
      * @return void
      * @throws Exception 存在不受支持的声明
      */
-    private function assertConstructorParams(string $class,array $params): void {
+    private function assertConstructorParams(string $class,array $params,?string $declaring=null): void {
         if(is_subclass_of($class,RequestDtoInterface::class))
-            $this->assertDtoConstructorParams($class,$params);
+            $this->assertDtoConstructorParams($class,$params,$declaring);
         if(is_subclass_of($class,ResponseDtoModelInterface::class))
             $this->assertResponseDtoModelConstructorParams($class,$params);
     }
@@ -303,10 +306,12 @@ final class ContainerMetadata {
      * @access private
      * @param class-string $class DTO 类名
      * @param array<array<string,mixed>> $params 构造参数描述符
+     * @param class-string|null $declaring 构造函数声明类(继承构造函数时可能不是 DTO 类本身)
      * @return void
      * @throws Exception 存在不受支持的声明
      */
-    private function assertDtoConstructorParams(string $class,array $params): void {
+    private function assertDtoConstructorParams(string $class,array $params,?string $declaring=null): void {
+        $declaring??=$class;
         $keys=array();
         $model_keys=array();
         foreach($params as $meta) {
@@ -368,10 +373,11 @@ final class ContainerMetadata {
                 if(!is_string($type)||$type===''||$type==='NULL'||$type==='mixed'||$type==='object')
                     continue;
                 $resolved=$type;
-                if($type==='self'||$type==='static') {
-                    $resolved=$class;
-                } elseif($type==='parent') {
-                    $parent=(new ReflectionClass($class))->getParentClass();
+                $lower=strtolower($type);
+                if($lower==='self'||$lower==='static') {
+                    $resolved=$declaring;
+                } elseif($lower==='parent') {
+                    $parent=(new ReflectionClass($declaring))->getParentClass();
                     if($parent!==false)
                         $resolved=$parent->getName();
                 }
@@ -547,15 +553,15 @@ final class ContainerMetadata {
                     $this->warmDtoTypes($this->methodParams($constructor,$class));
                 if($methods===null) {
                     foreach($reflection->getMethods() as $method)
-                        if($method->isPublic())
-                            $this->warmDtoTypes($this->methodParams($method));
+                        if($method->isPublic()&&!$method->isConstructor())
+                            $this->warmDtoTypes($this->methodParams($method,$class));
                 } else {
                     foreach(($methods[$class]??$methods[ltrim($class,'\\')]??array()) as $name=>$enabled) {
                         if(!$enabled)
                             continue;
                         $name=(string)$name;
                         if($reflection->hasMethod($name))
-                            $this->warmDtoTypes($this->methodParams($reflection->getMethod($name)));
+                            $this->warmDtoTypes($this->methodParams($reflection->getMethod($name),$class));
                     }
                 }
             } catch(\Throwable) {
@@ -847,7 +853,7 @@ final class ContainerMetadata {
         $has_default=$parameter->isDefaultValueAvailable();
         $default=null;
         $default_object=false;
-        $dto_array=$this->dtoArrayMeta($parameter);
+        $dto_array=$this->dtoArrayMeta($parameter,$target_class);
         if($has_default) {
             $default=$parameter->getDefaultValue();
             if($dto_array!==''&&is_array($default)) {
@@ -882,8 +888,8 @@ final class ContainerMetadata {
                 throw new \InvalidArgumentException(
                     'NonShared cannot be combined with #[Config] on parameter "'.$parameter->getName().'".'
                 );
-            $declaring=$parameter->getDeclaringClass();
-            if($declaring!==null&&is_subclass_of($declaring->getName(),RequestDtoInterface::class))
+            $declaring=$target_class??($parameter->getDeclaringClass()?->getName());
+            if($declaring!==null&&is_subclass_of($declaring,RequestDtoInterface::class))
                 throw new \InvalidArgumentException(
                     'NonShared cannot be used on request DTO parameter "'.$parameter->getName().'".'
                 );
@@ -897,8 +903,8 @@ final class ContainerMetadata {
                 throw new \InvalidArgumentException(
                     'RequestCacheScope cannot be combined with #[Config] on parameter "'.$parameter->getName().'".'
                 );
-            $declaring=$parameter->getDeclaringClass();
-            if($declaring!==null&&is_subclass_of($declaring->getName(),RequestDtoInterface::class))
+            $declaring=$target_class??($parameter->getDeclaringClass()?->getName());
+            if($declaring!==null&&is_subclass_of($declaring,RequestDtoInterface::class))
                 throw new \InvalidArgumentException(
                     'RequestCacheScope cannot be used on request DTO parameter "'.$parameter->getName().'".'
                 );
@@ -915,7 +921,7 @@ final class ContainerMetadata {
             'map'=>$map,
             'map_to'=>$map_to,
             'dto_array'=>$dto_array,
-            'source'=>$this->paramSourceMeta($parameter),
+            'source'=>$this->paramSourceMeta($parameter,$target_class),
             'scene'=>$this->sceneMeta($parameter),
             'request_cache_scope'=>$request_cache_scope,
             'non_shared'=>$non_shared
@@ -1020,14 +1026,15 @@ final class ContainerMetadata {
      *
      * @access private
      * @param ReflectionParameter $parameter 参数
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
      * @return int|null 位掩码(null 表示沿用类级声明)
      * @throws \InvalidArgumentException 注解用于非 DTO 构造函数参数
      */
-    private function paramSourceMeta(ReflectionParameter $parameter): ?int {
+    private function paramSourceMeta(ReflectionParameter $parameter,?string $target_class=null): ?int {
         $attributes=$parameter->getAttributes(SourceAttribute::class);
         if($attributes===array())
             return null;
-        $this->assertDtoConstructorParameter($parameter,'Source');
+        $this->assertDtoConstructorParameter($parameter,'Source',$target_class);
         return $attributes[0]->newInstance()->getMask();
     }
 
@@ -1090,14 +1097,15 @@ final class ContainerMetadata {
      *
      * @access private
      * @param ReflectionParameter $parameter 参数
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
      * @return string 元素类名(空字符串表示不是对象数组)
      * @throws \InvalidArgumentException 注解用于非 DTO 构造函数参数, 或类名为空
      */
-    private function dtoArrayMeta(ReflectionParameter $parameter): string {
+    private function dtoArrayMeta(ReflectionParameter $parameter,?string $target_class=null): string {
         $attributes=$parameter->getAttributes(DtoArrayAttribute::class);
         if($attributes===array())
             return '';
-        $this->assertDtoConstructorParameter($parameter,'DtoArray');
+        $this->assertDtoConstructorParameter($parameter,'DtoArray',$target_class);
         return $attributes[0]->newInstance()->getClass();
     }
 
@@ -1107,14 +1115,19 @@ final class ContainerMetadata {
      * @access private
      * @param ReflectionParameter $parameter 参数
      * @param string $attribute 注解名
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体 DTO 类)
      * @return void
      * @throws \InvalidArgumentException 注解位置不合法
      */
-    private function assertDtoConstructorParameter(ReflectionParameter $parameter,string $attribute): void {
+    private function assertDtoConstructorParameter(ReflectionParameter $parameter,string $attribute,?string $target_class=null): void {
         $function=$parameter->getDeclaringFunction();
+        $class=$function instanceof ReflectionMethod
+            ?($target_class??$function->getDeclaringClass()->getName())
+            :$target_class;
         if(!($function instanceof ReflectionMethod)
             ||!$function->isConstructor()
-            ||!is_subclass_of($function->getDeclaringClass()->getName(),RequestDtoInterface::class))
+            ||$class===null
+            ||!is_subclass_of($class,RequestDtoInterface::class))
             throw new \InvalidArgumentException(
                 $attribute.' is only supported on request DTO constructor parameters.'
             );

@@ -4,9 +4,9 @@ namespace Tests\Fixtures;
 
 use base\Attribute\MapFrom;
 use base\Attribute\MapTo;
-use base\RequestDtoInterface;
-use base\RequestDtoModelInterface;
-use base\RequestDtoModelTrait;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoModelInterface;
+use base\Dto\RequestDtoModelTrait;
 
 /**
  * 使用字段映射注解的请求 DTO 用例

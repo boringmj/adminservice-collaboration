@@ -1,6 +1,6 @@
 <?php
 
-namespace base;
+namespace base\Dto;
 
 use BackedEnum;
 use LogicException;
@@ -26,6 +26,12 @@ use function is_subclass_of;
  * - 需要改字段名或转换嵌套对象时重写 `toModelData()`
  */
 trait RequestDtoModelTrait {
+
+    /**
+     * 数组递归转换深度上限
+     * @var int
+     */
+    private const MAX_MODEL_ARRAY_DEPTH=8;
 
     /**
      * 转为新的模型实例(不保存)
@@ -71,7 +77,8 @@ trait RequestDtoModelTrait {
      *
      * - 默认按构造函数参数名读取同名属性; 参数缺少同名属性或属性未初始化时抛异常
      * - 构造参数可加 `#[MapTo('模型属性名')]` 改写写入的模型属性名; 重复映射同一属性抛异常
-     * - `BackedEnum` 转为 backing 值, 数组递归转换; 其他对象不自动转换
+     * - `BackedEnum` 转为 backing 值, 数组递归转换; 数组嵌套超过 8 层抛异常
+     * - 其他对象不自动转换
      * - 覆盖本方法可改名、过滤字段或自定义嵌套对象转换
      *
      * @access protected
@@ -169,22 +176,28 @@ trait RequestDtoModelTrait {
     /**
      * 转换单个 DTO 字段值
      *
-     * - `BackedEnum` 转为 backing 值; 数组递归处理
+     * - `BackedEnum` 转为 backing 值; 数组递归处理, 超过深度上限抛异常
      * - 其他对象(嵌套 DTO、UnitEnum、上传对象等)抛出异常, 避免未转换对象进入模型属性
      *
      * @access private
      * @param mixed $value 字段值
      * @param string $field 字段名(数组元素带索引)
+     * @param int $depth 当前数组嵌套深度
      * @return mixed
-     * @throws \InvalidArgumentException 字段值包含不支持自动转换的对象
+     * @throws \InvalidArgumentException 字段值包含不支持自动转换的对象或数组过深
      */
-    private function convertModelValue(mixed $value,string $field): mixed {
+    private function convertModelValue(mixed $value,string $field,int $depth=0): mixed {
         if($value instanceof BackedEnum)
             return $value->value;
         if(is_array($value)) {
+            if($depth>=self::MAX_MODEL_ARRAY_DEPTH)
+                throw new \InvalidArgumentException(
+                    'Request DTO "'.static::class.'" field "'.$field.'" nested array depth exceeds '.
+                    self::MAX_MODEL_ARRAY_DEPTH.'.'
+                );
             $converted=array();
             foreach($value as $key=>$item)
-                $converted[$key]=$this->convertModelValue($item,$field.'.'.$key);
+                $converted[$key]=$this->convertModelValue($item,$field.'.'.$key,$depth+1);
             return $converted;
         }
         if(is_object($value))

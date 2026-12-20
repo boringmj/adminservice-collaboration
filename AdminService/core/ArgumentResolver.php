@@ -33,6 +33,7 @@ use function is_string;
 use function ltrim;
 use function preg_match;
 use function str_replace;
+use function strtolower;
 use function substr;
 use function trim;
 
@@ -185,17 +186,18 @@ final class ArgumentResolver implements ArgumentResolverInterface {
      * @param array<mixed> $args 参数
      * @param bool $allow_config 是否允许 `#[Config]` 配置项注入
      * @param ReflectionFunctionAbstract|null $function 参数所属函数(用于命中编译元数据)
+     * @param class-string|null $target_class 目标类名(继承构造函数时用具体类)
      * @return array<int|string,mixed>
      * @throws Exception
      * @throws ReflectionException
      */
-    public function merge(array $params,array $args,bool $allow_config=false,?ReflectionFunctionAbstract $function=null): array {
+    public function merge(array $params,array $args,bool $allow_config=false,?ReflectionFunctionAbstract $function=null,?string $target_class=null): array {
         $params_temp=array();
         $arg_count=0;
         $meta_list=null;
         if($this->metadata!==null) {
             if($function instanceof ReflectionMethod) {
-                $meta_list=$this->metadata->methodParams($function);
+                $meta_list=$this->metadata->methodParams($function,$target_class);
             } elseif($function===null&&isset($params[0])&&$params[0] instanceof ReflectionParameter) {
                 $declaring=$params[0]->getDeclaringFunction();
                 if($declaring instanceof ReflectionMethod) {
@@ -209,7 +211,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                             }
                     }
                     if($same)
-                        $meta_list=$this->metadata->methodParams($declaring);
+                        $meta_list=$this->metadata->methodParams($declaring,$target_class);
                 }
             }
         }
@@ -419,7 +421,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 &&!in_array('string',$types,true)
                 &&!in_array('boolean',$types,true)
                 &&is_string($arg)&&is_numeric($arg)) {
-                if(preg_match('/^[+-]?\d+$/',trim($arg))===1)
+                if(preg_match('/^[+-]?\d+$/',$this->numericTrim($arg))===1)
                     return $this->intFromString($arg)!==null;
                 $float=(float)$arg;
                 return is_finite($float)
@@ -508,7 +510,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             if(is_numeric($value)) {
                 $hasInt=in_array('integer',$types,true);
                 $hasFloat=in_array('double',$types,true);
-                $integer_like=preg_match('/^[+-]?\d+$/',trim($value))===1;
+                $integer_like=preg_match('/^[+-]?\d+$/',$this->numericTrim($value))===1;
                 if($hasInt&&$hasFloat) {
                     if(!$integer_like)
                         return (float)$value;
@@ -591,7 +593,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
      * @return int|null
      */
     public function intFromString(string $value): ?int {
-        $value=trim($value);
+        $value=$this->numericTrim($value);
         if(preg_match('/^[+-]?\d+$/',$value)!==1)
             return null;
         $int=(int)$value;
@@ -607,6 +609,19 @@ final class ArgumentResolver implements ArgumentResolverInterface {
     }
 
     /**
+     * 去除 PHP 数值字符串允许的首尾空白
+     *
+     * - 包含换页符, 不含 NUL 字节, 与 `is_numeric()` 的空白规则一致
+     *
+     * @access private
+     * @param string $value 字符串
+     * @return string
+     */
+    private function numericTrim(string $value): string {
+        return trim($value," \t\n\r\v\f");
+    }
+
+    /**
      * 将 self / parent / static 解析为声明类对应的真实类名
      *
      * @access private
@@ -615,7 +630,14 @@ final class ArgumentResolver implements ArgumentResolverInterface {
      * @return array<string>
      */
     private function resolveTypesForParameter(array $types,ReflectionParameter $parameter): array {
-        if(!in_array('self',$types,true)&&!in_array('parent',$types,true)&&!in_array('static',$types,true))
+        $has_relative=false;
+        foreach($types as $type) {
+            if(in_array(strtolower($type),array('self','parent','static'),true)) {
+                $has_relative=true;
+                break;
+            }
+        }
+        if(!$has_relative)
             return $types;
         $function=$parameter->getDeclaringFunction();
         $declaring=$function instanceof ReflectionMethod?$function->getDeclaringClass():null;
@@ -623,11 +645,12 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             return $types;
         $resolved=array();
         foreach($types as $type) {
-            if($type==='self'||$type==='static') {
+            $lower=strtolower($type);
+            if($lower==='self'||$lower==='static') {
                 $resolved[]=$declaring->getName();
                 continue;
             }
-            if($type==='parent') {
+            if($lower==='parent') {
                 $parent=$declaring->getParentClass();
                 if($parent!==false) {
                     $resolved[]=$parent->getName();
@@ -689,7 +712,7 @@ final class ArgumentResolver implements ArgumentResolverInterface {
         $ref=$this->reflections->getMethodByObject($object,$method);
         $params=$ref->getParameters();
         // 框架在解析实参 → 显式标注的 #[Config] 一并生效(实参优先级更高)
-        return $ref->invokeArgs($object,$this->merge($params,$args,true,$ref));
+        return $ref->invokeArgs($object,$this->merge($params,$args,true,$ref,$object::class));
     }
 
     /**

@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\AbstractUploadFiles;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 嵌套 DTO 中的上传字段

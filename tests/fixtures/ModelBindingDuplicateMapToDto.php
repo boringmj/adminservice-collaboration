@@ -3,9 +3,9 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\MapTo;
-use base\RequestDtoInterface;
-use base\RequestDtoModelInterface;
-use base\RequestDtoModelTrait;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoModelInterface;
+use base\Dto\RequestDtoModelTrait;
 
 /**
  * 重复映射模型属性的请求 DTO 用例

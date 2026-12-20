@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\MapFrom;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 嵌套 DTO 的子对象

@@ -2,8 +2,8 @@
 
 namespace app\demo\dto;
 
-use base\ResponseDtoInterface;
-use base\ResponseDtoTrait;
+use base\Dto\ResponseDtoInterface;
+use base\Dto\ResponseDtoTrait;
 
 /**
  * 用户摘要响应 DTO

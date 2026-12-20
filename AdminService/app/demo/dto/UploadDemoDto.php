@@ -3,8 +3,8 @@
 namespace app\demo\dto;
 
 use base\AbstractUploadFiles;
-use base\RequestDtoInterface;
-use base\RequestDtoValidationInterface;
+use base\Dto\RequestDtoInterface;
+use base\Dto\RequestDtoValidationInterface;
 
 /**
  * 上传文件请求 DTO

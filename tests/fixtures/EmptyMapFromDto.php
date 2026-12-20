@@ -3,7 +3,7 @@
 namespace Tests\Fixtures;
 
 use base\Attribute\MapFrom;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 映射键为空的 DTO

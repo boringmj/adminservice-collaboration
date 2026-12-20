@@ -333,6 +333,36 @@ class DtoModelBindingTest extends TestCase {
     }
 
     /**
+     * 测试: 预热继承构造函数的模型 DTO 不误报失败
+     *
+     * @access public
+     * @return void
+     */
+    public function testWarmInheritedConstructorModelDtos(): void {
+        load_test_config();
+        $metadata=new ContainerMetadata(new ReflectionCache());
+        $result=$metadata->warm(array(
+            InheritedMapToChildDto::class,
+            InheritedMapFromChildResponseDto::class
+        ));
+        $this->assertSame(array(),$result['failed']);
+    }
+
+    /**
+     * 测试: 请求 DTO 自引用数组触发深度保护
+     *
+     * @access public
+     * @return void
+     */
+    public function testRequestDtoSelfReferentialArrayThrowsDepthError(): void {
+        $array=array();
+        $array['self']=&$array;
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('nested array depth exceeds');
+        (new ModelBindingDto('alice',1,null,$array))->toModel();
+    }
+
+    /**
      * 测试: 继承构造函数的父类私有属性可读取
      *
      * @access public
@@ -493,6 +523,21 @@ class DtoModelBindingTest extends TestCase {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('field "status"');
         ModelBindingResponseDto::fromArray(array('id'=>1,'status'=>'bogus'));
+    }
+
+    /**
+     * 测试: 响应 DTO 枚举错误消息保留原始值
+     *
+     * @access public
+     * @return void
+     */
+    public function testResponseDtoEnumErrorKeepsOriginalValue(): void {
+        try {
+            ModelBindingResponseDto::fromArray(array('id'=>1,'status'=>5));
+            $this->fail('Invalid enum value was accepted.');
+        } catch(InvalidArgumentException $e) {
+            $this->assertStringContainsString('value 5 cannot be converted',$e->getMessage());
+        }
     }
 
     /**

@@ -3,7 +3,7 @@
 namespace app\demo\dto;
 
 use base\Attribute\DtoArray;
-use base\RequestDtoInterface;
+use base\Dto\RequestDtoInterface;
 
 /**
  * 联系人数组请求 DTO

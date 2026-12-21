@@ -18,7 +18,10 @@ use AdminService\exception\ClassUnavailableException;
 
 use function array_key_exists;
 use function array_key_last;
+use function array_merge;
 use function array_pop;
+use function array_unique;
+use function array_values;
 use function class_exists;
 use function implode;
 use function in_array;
@@ -299,19 +302,13 @@ final class Container implements \base\Container {
         });
         // 请求 DTO 装配: 形参类型实现 `base\Dto\RequestDtoInterface` 时从当前请求数据构造, 不再走自动装配
         $this->arguments->setDtoResolver(function(array $types,?ReflectionParameter $param=null): ?object {
+            $dto_interface_type=null;
             foreach($types as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed')
                     continue;
-                // 接口不能直接装配: 明确拒绝, 避免回落到容器自动装配后绕过请求数据
-                if(interface_exists($type)) {
-                    if($type===RequestDtoInterface::class||is_subclass_of($type,RequestDtoInterface::class))
-                        throw new Exception('Request DTO "'.(string)$type.'" must be a concrete class.');
+                $dto_class=$this->resolveRequestDtoClass((string)$type,$dto_interface_type);
+                if($dto_class===null)
                     continue;
-                }
-                if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
-                    continue;
-                // 类型收窄后再转字符串, 避免静态分析把 $type 当成接口实例
-                $dto_class=(string)$type;
                 if($param!==null&&NonSharedResolver::forParameter($param))
                     throw new Exception(
                         'Parameter "'.$param->getName().'" annotated with NonShared cannot use request DTO injection.'
@@ -347,6 +344,8 @@ final class Container implements \base\Container {
                     $max_depth
                 ))->hydrate($dto_class,null,'',0,$scene);
             }
+            if($dto_interface_type!==null)
+                throw new Exception('Request DTO "'.$dto_interface_type.'" must be a concrete class.');
             return null;
         });
         // 容器自身登记: 按契约 `base\Container` 或按实现类名都能取到"当前容器"
@@ -411,6 +410,12 @@ final class Container implements \base\Container {
         foreach($types as $type) {
             if($type===''||$type==='NULL'||$type==='mixed')
                 continue;
+            if(TypeExpression::isIntersection($type)) {
+                $bound=$this->getBoundIntersection($type,$key);
+                if($bound!==null)
+                    return $bound;
+                continue;
+            }
             $bound=$this->findInstance($type);
             if($bound!==null)
                 return $bound;
@@ -430,6 +435,114 @@ final class Container implements \base\Container {
                     return $implementation;
             }
         }
+        return null;
+    }
+
+    /**
+     * 按交叉分支取已登记实例或绑定提供的对象
+     *
+     * - 已登记实例与工厂结果只需满足声明的全部成员; 绑定解析后的名字仅用于定位绑定
+     *
+     * @access private
+     * @param string $type 交叉分支
+     * @param string|null $key 执行流标识
+     * @return object|null
+     */
+    private function getBoundIntersection(string $type,?string $key=null): ?object {
+        $declared=array_values(array_unique(TypeExpression::members($type)));
+        $lookup=array();
+        foreach($declared as $member) {
+            $resolved=$this->resolve($member);
+            if(!class_exists($resolved)&&!interface_exists($resolved))
+                return null;
+            $lookup[]=$member;
+            $lookup[]=$resolved;
+        }
+        $lookup=array_values(array_unique($lookup));
+        foreach($lookup as $name) {
+            $bound=$this->findInstance($name);
+            if($bound!==null&&$this->isInstanceOfAll($bound,$declared))
+                return $bound;
+        }
+        $bound=$this->findBoundIntersection($declared);
+        if($bound!==null)
+            return $bound;
+        foreach($lookup as $name) {
+            if(!isset($this->factory_container[$name]))
+                continue;
+            $key??=ExecutionFlow::key();
+            $stack=&$this->currentBuildStack($key);
+            $object=$this->makeInternal($name,false,$stack,$key);
+            if($this->isInstanceOfAll($object,$declared))
+                return $object;
+        }
+        return null;
+    }
+
+    /**
+     * 判断对象是否满足全部类型约束
+     *
+     * @access private
+     * @param object $object 对象
+     * @param array<string> $names 类型名列表
+     * @return bool
+     */
+    private function isInstanceOfAll(object $object,array $names): bool {
+        foreach($names as $name) {
+            if(!$object instanceof $name)
+                return false;
+        }
+        return true;
+    }
+
+    /**
+     * 查找容器中满足全部类型约束的已登记实例
+     *
+     * @access private
+     * @param array<string> $names 类型名列表
+     * @return object|null
+     */
+    private function findBoundIntersection(array $names): ?object {
+        foreach($this->container as $object) {
+            if($this->isInstanceOfAll($object,$names))
+                return $object;
+        }
+        if($this->parent!==null)
+            return $this->parent->findBoundIntersection($names);
+        return null;
+    }
+
+    /**
+     * 解析类型分支中的请求 DTO 类
+     *
+     * - 交叉分支要求该类同时满足分支全部成员
+     * - 分支包含请求 DTO 接口但无法定位具体类时记录首个接口分支, 由调用方在所有分支尝试完后拒绝
+     *
+     * @access private
+     * @param string $type 类型分支
+     * @param string|null $dto_interface_type 首个仅含请求 DTO 接口的分支
+     * @return class-string|null 请求 DTO 类名
+     */
+    private function resolveRequestDtoClass(string $type,?string &$dto_interface_type=null): ?string {
+        $candidates=array();
+        $dto_interface=null;
+        foreach(TypeExpression::members($type) as $member) {
+            if($member===''||$member==='NULL'||$member==='mixed')
+                continue;
+            if(interface_exists($member)) {
+                if($member===RequestDtoInterface::class||is_subclass_of($member,RequestDtoInterface::class))
+                    $dto_interface=$member;
+                continue;
+            }
+            if(class_exists($member)&&is_subclass_of($member,RequestDtoInterface::class))
+                $candidates[]=$member;
+        }
+        foreach($candidates as $candidate) {
+            if(TypeExpression::matchesClass($candidate,array($type)))
+                return $candidate;
+        }
+        if($dto_interface!==null&&$dto_interface_type===null)
+            $dto_interface_type=$type;
         return null;
     }
 
@@ -1425,12 +1538,15 @@ final class Container implements \base\Container {
             if($type===''||$type==='NULL'||$type==='mixed')
                 continue;
             // 闭包绑定必须先按解析后的名字判断: 接口绑定不会出现在实现类查找结果里
-            $resolved=$this->resolve($type);
-            if(isset($this->factory_container[$resolved]))
-                throw new Exception(
-                    'NonShared cannot be used with closure binding "'.$resolved.
-                    '"; use factory() for transient instances.'
-                );
+            $names=array_merge(array($type),TypeExpression::members($type));
+            foreach(array_unique($names) as $name) {
+                $resolved=$this->resolve($name);
+                if(isset($this->factory_container[$resolved]))
+                    throw new Exception(
+                        'NonShared cannot be used with closure binding "'.$resolved.
+                        '"; use factory() for transient instances.'
+                    );
+            }
             try {
                 $real_class=$this->classes->getFirstInstantiableClass(array($type));
                 if($real_class===null)

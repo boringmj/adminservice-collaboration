@@ -7,12 +7,17 @@ use Closure;
 use function array_diff;
 use function array_filter;
 use function array_pop;
+use function array_unique;
+use function array_values;
 use function class_exists;
 use function class_implements;
+use function count;
 use function get_declared_classes;
 use function get_parent_class;
+use function implode;
 use function in_array;
 use function interface_exists;
+use function is_a;
 
 /**
  * 类查找器
@@ -169,37 +174,107 @@ final class ClassFinder {
     /**
      * 获取给出类型中的第一个可实例化的类(支持别名和绑定)
      *
+     * - 联合分支按顺序尝试; 交叉分支要求结果同时满足全部成员
+     *
      * @access public
-     * @param array<string> $types 类型数组
+     * @param array<string> $types 类型数组(交叉分支成员以 `&` 连接)
      * @return ?string
      */
     public function getFirstInstantiableClass(array $types): ?string {
         foreach($types as $type) {
-            // 判断是否可以实例化该类
-            $class_name=$this->resolve($type);
-            if(class_exists($class_name)) {
-                // 通过反射判断是否可以实例化该类
-                $ref_type=$this->reflections->getClass($class_name);
-                if(!$ref_type->isInstantiable()) {
-                    // 如果不可以实例化则尝试寻找一个可实例化的子类
-                    $class_name=$this->findDirectSubClassRecursive($class_name);
-                    if($class_name!==null)
-                        return $class_name;
-                    else
-                        continue;
-                }
-                return $class_name;
-            }
-            // 处理接口
-            if(interface_exists($class_name)) {
-                // 尝试寻找可实例化的实现类
-                $class_name=$this->findDirectSubClassRecursive($class_name);
-                if($class_name!==null)
-                    return $class_name;
+            if(!is_string($type)||$type==='')
                 continue;
+            $found=TypeExpression::isIntersection($type)
+                ?$this->findIntersectionInstantiableClass($type)
+                :$this->findInstantiableClass($type);
+            if($found!==null)
+                return $found;
+        }
+        return null;
+    }
+
+    /**
+     * 查找单个类型对应的可实例化类
+     *
+     * @access private
+     * @param string $type 类名或接口名(可含别名)
+     * @return ?string
+     */
+    private function findInstantiableClass(string $type): ?string {
+        // 判断是否可以实例化该类
+        $class_name=$this->resolve($type);
+        if(class_exists($class_name)) {
+            // 通过反射判断是否可以实例化该类
+            $ref_type=$this->reflections->getClass($class_name);
+            if($ref_type->isInstantiable())
+                return $class_name;
+            // 如果不可以实例化则尝试寻找一个可实例化的子类
+            return $this->findDirectSubClassRecursive($class_name);
+        }
+        // 处理接口
+        if(interface_exists($class_name))
+            return $this->findDirectSubClassRecursive($class_name);
+        return null;
+    }
+
+    /**
+     * 查找同时满足交叉分支全部成员的可实例化类
+     *
+     * @access private
+     * @param string $type 交叉分支
+     * @return ?string
+     */
+    private function findIntersectionInstantiableClass(string $type): ?string {
+        $members=array();
+        foreach(TypeExpression::members($type) as $member) {
+            $resolved=$this->resolve($member);
+            if(!class_exists($resolved)&&!interface_exists($resolved))
+                return null;
+            $members[]=$resolved;
+        }
+        $members=array_values(array_unique($members));
+        if($members===array())
+            return null;
+        if(count($members)===1)
+            return $this->findInstantiableClass($members[0]);
+        $cache_key=implode('&',$members);
+        $cached=$this->reflections->getSubClass($cache_key);
+        if($cached!==null)
+            return $cached;
+        foreach($members as $member) {
+            if(!class_exists($member)||!$this->satisfiesAll($member,$members))
+                continue;
+            if($this->reflections->getClass($member)->isInstantiable()) {
+                $this->reflections->setSubClass($cache_key,$member);
+                return $member;
+            }
+        }
+        $this->scans++;
+        foreach(get_declared_classes() as $candidate) {
+            if(!$this->satisfiesAll($candidate,$members))
+                continue;
+            if($this->reflections->getClass($candidate)->isInstantiable()) {
+                $this->reflections->setSubClass($cache_key,$candidate);
+                return $candidate;
             }
         }
         return null;
+    }
+
+    /**
+     * 判断类是否满足交叉分支全部成员
+     *
+     * @access private
+     * @param string $candidate 候选类名
+     * @param array<string> $members 已解析成员名
+     * @return bool
+     */
+    private function satisfiesAll(string $candidate,array $members): bool {
+        foreach($members as $member) {
+            if(!is_a($candidate,$member,true))
+                return false;
+        }
+        return true;
     }
 
     /**

@@ -8,6 +8,7 @@ use AdminService\Exception;
 use AdminService\FormValidator;
 use AdminService\Http\ValidationException;
 use AdminService\ReflectionCache;
+use AdminService\TypeExpression;
 use base\AbstractUploadFiles;
 use base\AbstractUploadFilesForm;
 use base\Request;
@@ -37,7 +38,6 @@ use function is_int;
 use function is_scalar;
 use function is_string;
 use function is_subclass_of;
-use function strtolower;
 use function var_export;
 
 /**
@@ -524,33 +524,9 @@ final class RequestDtoHydrator {
      * @return array<string>
      */
     private function resolveTypes(array $types,string $declaring): array {
-        $has_relative=false;
-        foreach($types as $type) {
-            if(in_array(strtolower($type),array('self','parent','static'),true)) {
-                $has_relative=true;
-                break;
-            }
-        }
-        if(!$has_relative)
+        if(!TypeExpression::hasRelative($types))
             return $types;
-        $reflection=$this->reflections->getClass($declaring);
-        $resolved=array();
-        foreach($types as $type) {
-            $lower=strtolower($type);
-            if($lower==='self'||$lower==='static') {
-                $resolved[]=$reflection->getName();
-                continue;
-            }
-            if($lower==='parent') {
-                $parent=$reflection->getParentClass();
-                if($parent!==false) {
-                    $resolved[]=$parent->getName();
-                    continue;
-                }
-            }
-            $resolved[]=$type;
-        }
-        return array_values(array_unique($resolved));
+        return TypeExpression::resolveRelative($types,$this->reflections->getClass($declaring));
     }
 
     /**

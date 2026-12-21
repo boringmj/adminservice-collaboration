@@ -25,12 +25,14 @@ use AdminService\exception\CircularDependencyException;
 use AdminService\exception\ClassUnavailableException;
 use Closure;
 
-use function array_key_exists;
 use function array_merge;
 use function array_unique;
 use function array_values;
+use function class_exists;
 use function count;
+use function implode;
 use function in_array;
+use function interface_exists;
 use function is_a;
 
 /**
@@ -465,11 +467,11 @@ final class Autowire implements AutowireInterface {
 
     /**
      * 将反射类型转为类型数组
-     * 
+     *
      * @access protected
      * @param ?ReflectionType $type 反射类型实例
-     * @param bool $allow_builtin 是否允许返回内置类型 
-     * @return array<string> 类型名数组
+     * @param bool $allow_builtin 是否允许返回内置类型
+     * @return array<string> 类型名数组(交叉分支成员以 `&` 连接)
      */
     private function reflectionTypeToArray(
         ?ReflectionType $type,
@@ -484,6 +486,17 @@ final class Autowire implements AutowireInterface {
                 $types[]='null';
             }
             return $types;
+        }
+        if($type instanceof ReflectionIntersectionType) {
+            $members=[];
+            foreach($type->getTypes() as $t) {
+                if(!$t instanceof ReflectionNamedType)
+                    continue;
+                if(!$allow_builtin&&$t->isBuiltin())
+                    return [];
+                $members[]=$t->getName();
+            }
+            return $members===[]?[]:[implode('&',$members)];
         }
         if($type instanceof ReflectionUnionType) {
             $types=[];
@@ -506,26 +519,7 @@ final class Autowire implements AutowireInterface {
      * @return array<string>
      */
     private function resolveRelativeTypes(array $types,ReflectionClass $declaring): array {
-        if(!in_array('self',$types,true)
-            &&!in_array('parent',$types,true)
-            &&!in_array('static',$types,true))
-            return $types;
-        $resolved=array();
-        foreach($types as $type) {
-            if($type==='self'||$type==='static') {
-                $resolved[]=$declaring->getName();
-                continue;
-            }
-            if($type==='parent') {
-                $parent=$declaring->getParentClass();
-                if($parent!==false) {
-                    $resolved[]=$parent->getName();
-                    continue;
-                }
-            }
-            $resolved[]=$type;
-        }
-        return array_values(array_unique($resolved));
+        return TypeExpression::resolveRelative($types,$declaring);
     }
 
     /**
@@ -684,15 +678,12 @@ final class Autowire implements AutowireInterface {
             }
             if($explicit_class!==null) {
                 $explicit_class=$this->resolveClass($explicit_class);
-                // 判断是否是当前类的子类(第一个参数是"待检查的实现类", 第二个才是声明的类型)
                 if(!empty($type_array)) {
-                    foreach($type_array as $t) {
-                        if(is_a($explicit_class,$t,true)) {
-                            // 直接注入并跳出循环
-                            return $non_shared
-                                ?$this->nonSharedValue(array($explicit_class),$parameter,$ref)
-                                :$this->resolveInstance($explicit_class,false,$flags);
-                        }
+                    if(TypeExpression::matchesClass($explicit_class,$type_array)) {
+                        // 直接注入并跳出循环
+                        return $non_shared
+                            ?$this->nonSharedValue(array($explicit_class),$parameter,$ref)
+                            :$this->resolveInstance($explicit_class,false,$flags);
                     }
                     // 显式指定的类与声明类型不兼容: 不能静默改注入另一个实现
                     throw new AutowireException(
@@ -729,7 +720,10 @@ final class Autowire implements AutowireInterface {
                 $first_failure=null;
                 foreach($type_array as $type) {
                     try {
-                        return $this->resolveInstance($this->resolveClass($type),false,$flags);
+                        $class_name=$this->resolveStandaloneClass($type);
+                        if($class_name===null)
+                            continue;
+                        return $this->resolveInstance($class_name,false,$flags);
                     } catch(AutowireException|CircularDependencyException|ClassUnavailableException|\ReflectionException|\ArgumentCountError $e) {
                         // 只有"该分支无法构造"时继续尝试; 构造过程的其它异常直接外抛
                         $first_failure??=$e;
@@ -766,6 +760,46 @@ final class Autowire implements AutowireInterface {
                 $e
             );
         }
+    }
+
+    /**
+     * 解析独立装配时的单个联合分支
+     *
+     * - 非交叉分支沿用类名解析回调
+     * - 交叉分支先检查成员中的具体类, 再通过类查找器查找同时满足全部成员的实现
+     *
+     * @access private
+     * @param string $type 类型分支
+     * @return string|null 可解析的类名
+     */
+    private function resolveStandaloneClass(string $type): ?string {
+        if(!TypeExpression::isIntersection($type))
+            return $this->resolveClass($type);
+        $members=array();
+        foreach(TypeExpression::members($type) as $member) {
+            $resolved=$this->resolveClass($member);
+            if(!class_exists($resolved)&&!interface_exists($resolved))
+                return null;
+            $members[]=$resolved;
+        }
+        $members=array_values(array_unique($members));
+        foreach($members as $member) {
+            if(!class_exists($member)||!$this->reflections->getClass($member)->isInstantiable())
+                continue;
+            $ok=true;
+            foreach($members as $required) {
+                if(!is_a($member,$required,true)) {
+                    $ok=false;
+                    break;
+                }
+            }
+            if($ok)
+                return $member;
+        }
+        $finder=new ClassFinder($this->reflections);
+        if($this->class_resolver!==null)
+            $finder->setClassResolver($this->class_resolver);
+        return $finder->getFirstInstantiableClass(array($type));
     }
 
     /**

@@ -50,6 +50,7 @@ final class ReflectionCache {
      *   而"找到一个可实例化的实现类"这个结论在进程内**稳定不变**, 可以放心缓存。
      * - 只缓存**顶层**查询(见 `ClassFinder::findDirectSubClassRecursive`): 递归内部的中间结果
      *   依赖"防环标识", 缓存它们会把一次带环的探索结果固化下来
+     * - 交叉类型查找以解析后的成员名用 `&` 连接作为键, 类名不含 `&`, 不会与单类型键冲突
      *
      * @var array<string,class-string>
      */
@@ -59,7 +60,7 @@ final class ReflectionCache {
      * 取"可实例化子类"的缓存结果(null = 没有缓存)
      *
      * @access public
-     * @param string $name 已解析的类名
+     * @param string $name 已解析的类名或交叉类型键
      * @return class-string|null
      */
     public function getSubClass(string $name): ?string {
@@ -70,7 +71,7 @@ final class ReflectionCache {
      * 写入"可实例化子类"的查找结果(**只写找到了的**)
      *
      * @access public
-     * @param string $name 已解析的类名
+     * @param string $name 已解析的类名或交叉类型键
      * @param class-string $value 找到的可实例化实现类名
      * @return void
      */

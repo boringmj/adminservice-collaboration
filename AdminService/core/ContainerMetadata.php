@@ -38,7 +38,6 @@ use function array_values;
 use function class_exists;
 use function count;
 use function enum_exists;
-use function explode;
 use function interface_exists;
 use function is_a;
 use function is_array;
@@ -68,7 +67,7 @@ final class ContainerMetadata {
     /**
      * 缓存格式版本
      */
-    private const VERSION=12;
+    private const VERSION=13;
 
     /**
      * 反射缓存
@@ -321,6 +320,10 @@ final class ContainerMetadata {
                     '" must not be variadic.'
                 );
             $name=(string)($meta['name']??'');
+            if(TypeExpression::hasIntersection((array)($meta['types']??array())))
+                throw new Exception(
+                    'Request DTO "'.$class.'" parameter "'.$name.'" must not use intersection types.'
+                );
             $map=(string)($meta['map']??'');
             $key=$map===''?$name:$map;
             if(isset($keys[$key]))
@@ -594,11 +597,17 @@ final class ContainerMetadata {
             $seen=array();
         foreach($params as $meta) {
             foreach((array)($meta['types']??array()) as $type) {
-                if(!is_string($type)||$type===''||$type==='NULL'||$type==='mixed'||$type==='object')
+                if(!is_string($type))
                     continue;
-                if(!class_exists($type)||!is_subclass_of($type,RequestDtoInterface::class))
-                    continue;
-                $this->warmDtoClass($type,$seen);
+                foreach(TypeExpression::members($type) as $member) {
+                    if($member===''||$member==='NULL'||$member==='mixed'||$member==='object')
+                        continue;
+                    if(!class_exists($member)||!is_subclass_of($member,RequestDtoInterface::class))
+                        continue;
+                    if(!TypeExpression::matchesClass($member,array($type)))
+                        continue;
+                    $this->warmDtoClass($member,$seen);
+                }
             }
             $dto_array=(string)($meta['dto_array']??'');
             if($dto_array!==''&&class_exists($dto_array)&&is_subclass_of($dto_array,RequestDtoInterface::class))
@@ -844,10 +853,12 @@ final class ContainerMetadata {
      * @return array<string,mixed>
      */
     private function parameterMeta(ReflectionParameter $parameter,?string $target_class=null): array {
-        $types=explode('|',(string)$parameter->getType());
-        $types=array_map(function(string $type): string {
-            return $this->standardType($type);
-        },$types);
+        $type=$parameter->getType();
+        $types=$type===null
+            ?array('')
+            :array_map(function(string $branch): string {
+                return $this->standardType($branch);
+            },TypeExpression::parse($type));
         if($parameter->allowsNull())
             $types[]='NULL';
         $has_default=$parameter->isDefaultValueAvailable();
@@ -1054,17 +1065,29 @@ final class ContainerMetadata {
         if($function instanceof ReflectionMethod&&$function->isConstructor())
             throw new \InvalidArgumentException('Scene is not supported on constructor parameters.');
         $dto_class=null;
-        foreach(explode('|',(string)$parameter->getType()) as $type) {
-            $type=ltrim($type,'?\\');
-            if($type===''||$type==='NULL'||$type==='null'||$type==='mixed'||$type==='object')
-                continue;
-            if(class_exists($type)&&is_subclass_of($type,RequestDtoInterface::class)) {
-                $dto_class=$type;
+        foreach(TypeExpression::parse($parameter->getType()) as $branch) {
+            $dto_interface=null;
+            $candidate=null;
+            foreach(TypeExpression::members($branch) as $member) {
+                $member=ltrim($member,'?\\');
+                if($member===''||$member==='NULL'||$member==='null'||$member==='mixed'||$member==='object')
+                    continue;
+                if(class_exists($member)&&is_subclass_of($member,RequestDtoInterface::class)) {
+                    if(TypeExpression::matchesClass($member,array($branch))) {
+                        $candidate=$member;
+                        break;
+                    }
+                }
+                if(interface_exists($member)
+                    &&($member===RequestDtoInterface::class||is_subclass_of($member,RequestDtoInterface::class)))
+                    $dto_interface=$member;
+            }
+            if($candidate!==null) {
+                $dto_class=$candidate;
                 break;
             }
-            if(interface_exists($type)
-                &&($type===RequestDtoInterface::class||is_subclass_of($type,RequestDtoInterface::class))) {
-                $dto_class=$type;
+            if(!TypeExpression::isIntersection($branch)&&$dto_interface!==null) {
+                $dto_class=$dto_interface;
                 break;
             }
         }

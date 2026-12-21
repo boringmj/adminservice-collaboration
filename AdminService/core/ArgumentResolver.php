@@ -19,7 +19,6 @@ use function array_merge;
 use function array_unique;
 use function array_values;
 use function count;
-use function explode;
 use function gettype;
 use function in_array;
 use function is_bool;
@@ -33,7 +32,6 @@ use function is_string;
 use function ltrim;
 use function preg_match;
 use function str_replace;
-use function strtolower;
 use function substr;
 use function trim;
 
@@ -228,9 +226,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                     ?($has_default?$param->getDefaultValue():null)
                     :$meta['default'];
             } else {
-                $type=(string)$param->getType();
-                // 将类型分割为数组
-                $types=$this->getStandardTypes(explode('|',$type));
+                $type=$param->getType();
+                $types=$type===null?array(''):$this->getStandardTypes(TypeExpression::parse($type));
                 $name=$param->getName();
                 $allows_null=$param->allowsNull();
                 if($allows_null)
@@ -403,6 +400,8 @@ final class ArgumentResolver implements ArgumentResolverInterface {
         if($types===['']||in_array('',$types,true)) return true;
         // mixed 表示任何类型都合法
         if(in_array('mixed',$types,true)) return true;
+        // 对象满足类或交叉类型分支(交叉分支需满足全部成员)
+        if(is_object($arg)&&TypeExpression::matchesObject($arg,$types)) return true;
         // 处理可执行类型
         if(in_array('callable',$types,true)) {
             if(is_callable($arg)) return true;
@@ -456,15 +455,6 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             if(in_array('boolean',$types,true)&&(is_int($arg)||is_float($arg)||is_string($arg)))
                 return true;
         }
-        // 如果参数是对象，检查是否符合给定类名(接口/抽象类同样适用)
-        if($arg_type==='object') {
-            foreach($types as $t) {
-                if($t==='object')
-                    return true;
-                if($t!==''&&$arg instanceof $t)
-                    return true;
-            }
-        }
         return false;
     }
 
@@ -495,6 +485,9 @@ final class ArgumentResolver implements ArgumentResolverInterface {
             return $value;
         // 值本身已经符合某个声明类型时保持原样: 联合类型(int|string)不能把 "5" 强转成 int
         if(in_array(gettype($value),$types,true))
+            return $value;
+        // 对象满足类/交叉分支时保持原样, 不按标量分支转换
+        if(is_object($value)&&TypeExpression::matchesObject($value,$types))
             return $value;
         // false/true 字面量不能落入普通 boolean 的弱转换分支
         if($value===false&&in_array('false',$types,true))
@@ -630,36 +623,13 @@ final class ArgumentResolver implements ArgumentResolverInterface {
      * @return array<string>
      */
     private function resolveTypesForParameter(array $types,ReflectionParameter $parameter): array {
-        $has_relative=false;
-        foreach($types as $type) {
-            if(in_array(strtolower($type),array('self','parent','static'),true)) {
-                $has_relative=true;
-                break;
-            }
-        }
-        if(!$has_relative)
+        if(!TypeExpression::hasRelative($types))
             return $types;
         $function=$parameter->getDeclaringFunction();
         $declaring=$function instanceof ReflectionMethod?$function->getDeclaringClass():null;
         if($declaring===null)
             return $types;
-        $resolved=array();
-        foreach($types as $type) {
-            $lower=strtolower($type);
-            if($lower==='self'||$lower==='static') {
-                $resolved[]=$declaring->getName();
-                continue;
-            }
-            if($lower==='parent') {
-                $parent=$declaring->getParentClass();
-                if($parent!==false) {
-                    $resolved[]=$parent->getName();
-                    continue;
-                }
-            }
-            $resolved[]=$type;
-        }
-        return array_values(array_unique($resolved));
+        return TypeExpression::resolveRelative($types,$declaring);
     }
 
     /**

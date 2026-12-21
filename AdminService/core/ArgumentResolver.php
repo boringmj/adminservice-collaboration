@@ -2,15 +2,19 @@
 
 namespace AdminService;
 
+use ReflectionEnum;
 use ReflectionParameter;
 use ReflectionProperty;
 use ReflectionMethod;
 use ReflectionFunctionAbstract;
 use ReflectionException;
 use Closure;
+use BackedEnum;
+use UnitEnum;
 use base\ArgumentResolverInterface;
 use base\Attribute\Config;
 use base\RequestCacheInterface;
+use AdminService\Http\BadRequestException;
 use AdminService\exception\CircularDependencyException;
 
 use function array_filter;
@@ -19,7 +23,10 @@ use function array_merge;
 use function array_unique;
 use function array_values;
 use function count;
+use function enum_exists;
+use function get_debug_type;
 use function gettype;
+use function implode;
 use function in_array;
 use function is_bool;
 use function is_callable;
@@ -28,12 +35,15 @@ use function is_float;
 use function is_int;
 use function is_iterable;
 use function is_numeric;
+use function is_scalar;
 use function is_string;
+use function is_subclass_of;
 use function ltrim;
 use function preg_match;
 use function str_replace;
 use function substr;
 use function trim;
+use function var_export;
 
 /**
  * 参数解析器
@@ -267,9 +277,9 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 }
                 // 判断每个参数是否符合类型限制
                 foreach($temp_args as $key=>$value) {
-                    if($this->isValidType($value,$types)) {
-                        // 对齐普通参数,通过校验后执行静默转换
-                        $value=$this->castParam($value,$types);
+                    $prepared=$this->prepareExplicitArgument($value,$types,$param);
+                    if($prepared['ok']) {
+                        $value=$prepared['value'];
                         if(is_numeric($key))
                             $params_temp[]=$value;
                         else
@@ -291,8 +301,9 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                     throw new Exception('Parameter "'.$param->getName().'" annotated with NonShared cannot receive an explicit value.');
                 if($request_cache_scope!==null)
                     throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot receive an explicit value.');
-                if($this->isValidType($args[$name],$types)) {
-                    $params_temp[]=$this->castParam($args[$name],$types);
+                $prepared=$this->prepareExplicitArgument($args[$name],$types,$param);
+                if($prepared['ok']) {
+                    $params_temp[]=$prepared['value'];
                     unset($args[$name]);
                     continue;
                 }
@@ -309,8 +320,9 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                     throw new Exception('Parameter "'.$param->getName().'" annotated with NonShared cannot receive an explicit value.');
                 if($request_cache_scope!==null)
                     throw new Exception('Parameter "'.$param->getName().'" annotated with RequestCacheScope cannot receive an explicit value.');
-                if($this->isValidType($args[$arg_count],$types)) {
-                    $params_temp[]=$this->castParam($args[$arg_count],$types);
+                $prepared=$this->prepareExplicitArgument($args[$arg_count],$types,$param);
+                if($prepared['ok']) {
+                    $params_temp[]=$prepared['value'];
                     unset($args[$arg_count]);
                     // 顺位参数自增
                     $arg_count++;
@@ -574,6 +586,150 @@ final class ArgumentResolver implements ArgumentResolverInterface {
                 return $value?'1':'';
         }
         return $value;
+    }
+
+    /**
+     * 校验并转换显式实参
+     *
+     * - 先走现有类型校验与标量弱转换; 未命中且允许参数转换时再尝试枚举分支
+     * - 枚举值无法转换时抛 400, 其余失效由调用方按原有规则报错
+     *
+     * @access private
+     * @param mixed $value 实参值
+     * @param array<string> $types 目标类型列表
+     * @param ReflectionParameter $param 当前形参
+     * @return array{ok:bool,value?:mixed}
+     * @throws BadRequestException 枚举值无法转换
+     */
+    private function prepareExplicitArgument(mixed $value,array $types,ReflectionParameter $param): array {
+        if($this->isValidType($value,$types))
+            return array('ok'=>true,'value'=>$this->castParam($value,$types));
+        if(!$this->enable_param_cast)
+            return array('ok'=>false);
+        $converted=$this->convertEnumForTypes($value,$types,$param);
+        if($converted!==null)
+            return array('ok'=>true,'value'=>$converted);
+        return array('ok'=>false);
+    }
+
+    /**
+     * 按声明分支转换枚举实参
+     *
+     * - 分支含枚举类且枚举类满足分支全部成员时按顺序尝试
+     * - 所有枚举分支都失败时抛 400; 声明中没有可转换枚举分支时返回 null
+     *
+     * @access private
+     * @param mixed $value 实参值
+     * @param array<string> $types 目标类型列表
+     * @param ReflectionParameter $param 当前形参
+     * @return UnitEnum|null 转换后的枚举实例
+     * @throws BadRequestException 枚举值无法转换
+     */
+    private function convertEnumForTypes(mixed $value,array $types,ReflectionParameter $param): ?UnitEnum {
+        $enum_classes=array();
+        $attempted=array();
+        foreach($types as $branch) {
+            if(!is_string($branch)||$branch==='')
+                continue;
+            foreach(TypeExpression::members($branch) as $member) {
+                if($member===''||!enum_exists($member)||isset($attempted[$member]))
+                    continue;
+                if(!TypeExpression::matchesClass($member,array($branch)))
+                    continue;
+                $attempted[$member]=true;
+                $enum_classes[]=$member;
+                $case=$this->convertEnumValue($member,$value);
+                if($case!==null)
+                    return $case;
+            }
+        }
+        if($enum_classes===array())
+            return null;
+        throw new BadRequestException($this->enumFailureMessage($enum_classes,$value,$param));
+    }
+
+    /**
+     * 将标量值转换为指定枚举 case
+     *
+     * - `BackedEnum` 整数 backing 只接受 int 或规范十进制整数串, 字符串 backing 按值精确匹配
+     * - `UnitEnum` 只按 case 名称精确匹配
+     *
+     * @access private
+     * @param class-string<UnitEnum> $enum_class 枚举类名
+     * @param mixed $value 实参值
+     * @return UnitEnum|null 对应的枚举 case
+     */
+    private function convertEnumValue(string $enum_class,mixed $value): ?UnitEnum {
+        if(is_subclass_of($enum_class,BackedEnum::class)) {
+            $backing=(string)(new ReflectionEnum($enum_class))->getBackingType();
+            if($backing==='int') {
+                if(is_int($value))
+                    $target=$value;
+                elseif(is_string($value)) {
+                    $target=$this->enumIntFromString($value);
+                    if($target===null)
+                        return null;
+                } else
+                    return null;
+                $case=$enum_class::tryFrom($target);
+                return $case instanceof $enum_class?$case:null;
+            }
+            if(is_int($value))
+                $value=(string)$value;
+            elseif(!is_string($value))
+                return null;
+            $case=$enum_class::tryFrom($value);
+            return $case instanceof $enum_class?$case:null;
+        }
+        if(!is_string($value))
+            return null;
+        foreach($enum_class::cases() as $case)
+            if($case->name===$value)
+                return $case;
+        return null;
+    }
+
+    /**
+     * 解析规范十进制整数串
+     *
+     * - 不接受前导零、加号、空白与浮点写法, 超出 int 范围返回 null
+     *
+     * @access private
+     * @param string $value 字符串
+     * @return int|null
+     */
+    private function enumIntFromString(string $value): ?int {
+        if(preg_match('/^(?:0|-?[1-9][0-9]*)$/',$value)!==1)
+            return null;
+        $int=(int)$value;
+        return (string)$int===$value?$int:null;
+    }
+
+    /**
+     * 生成枚举实参错误消息
+     *
+     * @access private
+     * @param array<class-string<UnitEnum>> $enum_classes 枚举类名列表
+     * @param mixed $value 实参值
+     * @param ReflectionParameter $param 当前形参
+     * @return string
+     */
+    private function enumFailureMessage(array $enum_classes,mixed $value,ReflectionParameter $param): string {
+        $expected=array();
+        foreach($enum_classes as $enum_class) {
+            $allowed=array();
+            if(is_subclass_of($enum_class,BackedEnum::class)) {
+                foreach($enum_class::cases() as $case)
+                    $allowed[]=(string)$case->value;
+            } else {
+                foreach($enum_class::cases() as $case)
+                    $allowed[]=$case->name;
+            }
+            $expected[]=$enum_class.' ('.implode(', ',$allowed).')';
+        }
+        $value_text=$value===null||is_scalar($value)?var_export($value,true):get_debug_type($value);
+        return 'Parameter "'.$param->getName().'" of "'.$param.'" has invalid enum value '.$value_text.
+            '; expected '.implode(' or ',$expected).'.';
     }
 
     /**

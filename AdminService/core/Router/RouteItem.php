@@ -4,6 +4,8 @@ namespace AdminService\Router;
 
 use AdminService\Exception;
 use AdminService\Pipeline;
+use BackedEnum;
+use UnitEnum;
 use base\Attribute\Method;
 use base\Attribute\Middleware;
 use base\Attribute\Produces;
@@ -446,6 +448,9 @@ final class RouteItem {
      * @throws Exception 缺少路径参数
      */
     public function buildUri(array $params=array()): string {
+        // 枚举参数按 backing 值或 case 名称编码路径与额外查询参数
+        foreach($params as $name=>$value)
+            $params[$name]=$this->normalizeUriValue($value);
         $uri='';
         $used=array();
         $offset=0;
@@ -583,6 +588,27 @@ final class RouteItem {
      */
     private function encodePathValue(string $value): string {
         return implode('/',array_map('rawurlencode',explode('/',$value)));
+    }
+
+    /**
+     * 归一化反向生成参数中的枚举值
+     *
+     * - `BackedEnum` 转 `value`, `UnitEnum` 转 `name`; 数组参数递归处理
+     *
+     * @access private
+     * @param mixed $value 参数值
+     * @return mixed 归一化后的值
+     */
+    private function normalizeUriValue(mixed $value): mixed {
+        if($value instanceof BackedEnum)
+            return $value->value;
+        if($value instanceof UnitEnum)
+            return $value->name;
+        if(is_array($value)) {
+            foreach($value as $key=>$item)
+                $value[$key]=$this->normalizeUriValue($item);
+        }
+        return $value;
     }
 
     /**

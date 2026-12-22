@@ -2,6 +2,8 @@
 
 namespace base;
 
+use Stringable;
+
 use function array_key_exists;
 use function get_debug_type;
 use function in_array;
@@ -72,7 +74,7 @@ final class CookieOptions {
             $raw=$options['samesite'];
             if($raw instanceof SameSite)
                 $samesite=$raw;
-            elseif(is_scalar($raw))
+            elseif(is_scalar($raw)||$raw instanceof Stringable)
                 $samesite=(string)$raw;
             else
                 throw new \InvalidArgumentException('Cookie option "samesite" must be SameSite or string.');

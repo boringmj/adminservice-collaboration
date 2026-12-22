@@ -7,6 +7,7 @@ use AdminService\Config\Repository;
 use AdminService\Exception;
 use AdminService\Runtime;
 use base\CacheCompileMode;
+use base\CacheTarget;
 use base\ConfigInterface;
 use Closure;
 use UnitEnum;
@@ -60,17 +61,6 @@ final class CompileStore {
      */
     private const ERROR_INVALID_NAME=100301;
     private const ERROR_DIRECTORY_FAILED=100302;
-
-    /**
-     * 缓存名到编译开关的映射
-     * @var array<string,string>
-     */
-    private const ENABLE_KEYS=array(
-        'config'=>'config',
-        'routes'=>'route',
-        'route'=>'route',
-        'container'=>'container'
-    );
 
     /**
      * 配置
@@ -421,7 +411,7 @@ final class CompileStore {
     /**
      * debug + auto 模式下是否跳过指定缓存
      *
-     * - `cache.compile.skip_on_debug` 支持逗号字符串、数组或布尔值
+     * - `cache.compile.skip_on_debug` 支持逗号字符串、数组、布尔值或 `CacheTarget`
      * - 默认只跳过 `config`; 路由与容器缓存继续按指纹校验
      *
      * @access private
@@ -436,16 +426,25 @@ final class CompileStore {
             return true;
         if($targets===false)
             return false;
-        if(is_string($targets))
+        if($targets instanceof CacheTarget)
+            $targets=array($targets);
+        elseif(is_string($targets))
             $targets=$targets===''?array():explode(',',$targets);
         if(!is_array($targets))
             return false;
-        $key=self::ENABLE_KEYS[$name]??$name;
+        $key=self::configKey($name);
         foreach($targets as $target) {
-            if(!is_string($target))
+            if($target instanceof CacheTarget) {
+                $target_key=self::configKey($target);
+            } elseif(is_string($target)) {
+                $target=trim($target);
+                if($target==='')
+                    continue;
+                $target_key=self::configKey($target);
+            } else {
                 continue;
-            $target=trim($target);
-            if($target!==''&&(self::ENABLE_KEYS[$target]??$target)===$key)
+            }
+            if($target_key===$key)
                 return true;
         }
         return false;
@@ -459,8 +458,30 @@ final class CompileStore {
      * @return bool
      */
     private function enabledFor(string $name): bool {
-        $key=self::ENABLE_KEYS[$name]??$name;
+        $key=self::configKey($name);
         return self::flagEnabled($this->config()->get('cache.compile.'.$key,true));
+    }
+
+    /**
+     * 缓存名或目标对应的编译开关键
+     *
+     * - `routes` 与 `route` 共用配置键 `route`; 未知名称按原值回退
+     *
+     * @access private
+     * @param CacheTarget|string $target 缓存名或目标
+     * @return string
+     */
+    private static function configKey(CacheTarget|string $target): string {
+        $resolved=$target instanceof CacheTarget?$target:CacheTarget::tryFromName($target);
+        if($resolved===null)
+            return (string)$target;
+        return match($resolved) {
+            CacheTarget::Config=>'config',
+            CacheTarget::Routes=>'route',
+            CacheTarget::Container=>'container',
+            CacheTarget::View=>'view',
+            CacheTarget::Env=>'env'
+        };
     }
 
     /**

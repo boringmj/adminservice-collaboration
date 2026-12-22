@@ -6,10 +6,10 @@ use base\ConfigInterface;
 use base\Cookie as BaseCookie;
 use base\CookieOptions;
 use base\SameSite;
+use Stringable;
 
 use function is_array;
 use function is_scalar;
-use function is_string;
 use function preg_match;
 use function setcookie;
 use function strtolower;
@@ -200,7 +200,7 @@ final class Cookie extends BaseCookie {
             $samesite=$samesite_raw->value;
         elseif($samesite_raw===null)
             $samesite='';
-        elseif(is_scalar($samesite_raw)) {
+        elseif(is_scalar($samesite_raw)||$samesite_raw instanceof Stringable) {
             $samesite=ucfirst(strtolower((string)$samesite_raw));
             if($samesite!==''&&SameSite::tryFrom($samesite)===null)
                 throw new Exception('Cookie SameSite value is invalid: '.$samesite,self::ERROR_INVALID_SAMESITE,array(

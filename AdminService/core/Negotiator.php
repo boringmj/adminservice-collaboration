@@ -3,6 +3,7 @@
 namespace AdminService;
 
 use base\NegotiationPolicy;
+use Stringable;
 
 use function array_key_exists;
 use function array_slice;
@@ -45,6 +46,8 @@ final class Negotiator {
     public static function policy(mixed $policy): NegotiationPolicy {
         if($policy instanceof NegotiationPolicy)
             return $policy;
+        if($policy instanceof Stringable)
+            $policy=(string)$policy;
         if(is_string($policy)) {
             $resolved=NegotiationPolicy::tryFrom($policy);
             if($resolved!==null)

@@ -4,6 +4,7 @@ namespace Tests;
 
 use PHPUnit\Framework\TestCase;
 
+use AdminService\Cache;
 use AdminService\Cache\CompileStore;
 use AdminService\Config\Bootstrapper;
 use AdminService\Config\Env;
@@ -281,6 +282,65 @@ class OptionEnumTest extends TestCase {
         )));
         $this->assertSame('auto',$store->mode());
         $this->assertSame(CacheCompileMode::Auto,$store->modeEnum());
+    }
+
+    /**
+     * 测试: Stringable 选项值保持旧强转兼容
+     *
+     * @return void
+     */
+    public function testStringableOptionValuesRemainCompatible(): void {
+        $same_site=new class implements \Stringable {
+            public function __toString(): string {
+                return 'lax';
+            }
+        };
+        $cookie=new Cookie(new Repository(array('cookie'=>array('samesite'=>$same_site))));
+        $this->assertSame('Lax',$cookie->build('name','value')['samesite']);
+        $this->assertSame('Lax',$cookie->build('name',CookieOptions::fromArray(array('samesite'=>$same_site)))['samesite']);
+
+        $policy=new class implements \Stringable {
+            public function __toString(): string {
+                return 'off';
+            }
+        };
+        $response=$this->response($policy);
+        $response->body('body');
+        $response->prepare(new HttpRequest(array(
+            'headers'=>array('Accept'=>'application/xml'),
+            'server'=>array('REQUEST_METHOD'=>'GET')
+        )));
+        $this->assertSame(200,$response->status());
+        $this->assertSame('',$response->header('Vary'));
+    }
+
+    /**
+     * 测试: WorkerResponse 拒绝非法流式策略
+     *
+     * @return void
+     */
+    public function testWorkerResponseRejectsInvalidStreamPolicy(): void {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('on_disconnect');
+        new WorkerResponse(200,array(),array(),'',null,'finish');
+    }
+
+    /**
+     * 测试: 通用缓存默认白名单允许存储公开枚举
+     *
+     * @return void
+     */
+    public function testCacheStoresEnumValuesWithDefaultWhitelist(): void {
+        $cache=new Cache(new Repository(array(
+            'cache'=>array(
+                'path'=>$this->dir.'/cache',
+                'dir_mode'=>0755,
+                'default_ttl'=>60,
+                'gc_probability'=>0
+            )
+        )));
+        $this->assertTrue($cache->set('level',LogLevel::Info));
+        $this->assertSame(LogLevel::Info,$cache->get('level'));
     }
 
     /**

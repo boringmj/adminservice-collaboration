@@ -4,6 +4,8 @@ namespace AdminService\Worker;
 
 use base\StreamDisconnectPolicy;
 
+use function var_export;
+
 /**
  * 常驻 worker 响应
  *
@@ -58,7 +60,9 @@ final class WorkerResponse {
         $mode=$stream_on_disconnect instanceof StreamDisconnectPolicy
             ?$stream_on_disconnect->value
             :$stream_on_disconnect;
-        $this->stream_on_disconnect=$mode==='continue'?'continue':'stop';
+        if($mode!=='stop'&&$mode!=='continue')
+            throw new \InvalidArgumentException('Unknown stream option on_disconnect: '.var_export($mode,true).'; expected stop or continue.');
+        $this->stream_on_disconnect=$mode;
     }
 
     /**

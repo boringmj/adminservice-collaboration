@@ -2,10 +2,10 @@
 
 namespace AdminService\Console\Command;
 
+use base\CacheTarget;
 use base\Console\InputInterface;
 use InvalidArgumentException;
 
-use function array_key_exists;
 use function count;
 use function is_string;
 use function strtolower;
@@ -67,30 +67,36 @@ final class CacheCommandSupport {
     /**
      * 归一化目标
      *
+     * - 接受 `CacheTarget` 枚举或目标名; 目标名忽略大小写与首尾空白
+     * - `route` 归一为 `routes`, `all` 与空串表示全部
+     *
      * @access public
-     * @param string $target 目标
+     * @param CacheTarget|string $target 目标
      * @return string|null null = 全部
      * @throws InvalidArgumentException 目标非法
      */
-    public static function normalize(string $target): ?string {
+    public static function normalize(CacheTarget|string $target): ?string {
+        if($target instanceof CacheTarget)
+            return $target->value;
         $target=strtolower(trim($target));
         if($target===''||$target==='all')
             return null;
-        if($target==='route')
-            $target='routes';
-        if(!array_key_exists($target,array('env'=>true,'config'=>true,'routes'=>true,'container'=>true,'view'=>true)))
+        $resolved=CacheTarget::tryFromName($target);
+        if($resolved===null)
             throw new InvalidArgumentException('缓存目标无效(Cache target is invalid): '.$target);
-        return $target;
+        return $resolved->value;
     }
 
     /**
      * 目标显示名
      *
      * @access public
-     * @param string|null $target 目标
+     * @param CacheTarget|string|null $target 目标
      * @return string
      */
-    public static function label(?string $target): string {
+    public static function label(CacheTarget|string|null $target): string {
+        if($target instanceof CacheTarget)
+            return $target->value;
         return $target===null?'all':$target;
     }
 

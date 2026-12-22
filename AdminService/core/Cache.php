@@ -8,6 +8,8 @@ use AdminService\Cache\PathGuard;
 use AdminService\Config\EnvSnapshot;
 use AdminService\Config\Repository;
 use base\CacheInterface;
+use base\CacheTarget;
+use UnitEnum;
 use base\ConfigInterface;
 use Closure;
 use ReflectionReference;
@@ -100,17 +102,6 @@ final class Cache implements CacheInterface {
      * - 数组引用环与对象环会被去重; 只有没有引用的超深结构会被拒绝
      */
     private const VALUE_SCAN_MAX_DEPTH=512;
-
-    /**
-     * 编译缓存文件名映射
-     * @var array<string,string>
-     */
-    private const COMPILE_FILES=array(
-        'config'=>'config.cache.php',
-        'routes'=>'routes.cache.php',
-        'route'=>'routes.cache.php',
-        'container'=>'container.cache.php'
-    );
 
     /**
      * 配置(构造期可注入; 未注入时回落门面当前那份)
@@ -422,11 +413,11 @@ final class Cache implements CacheInterface {
      * 清理编译缓存
      *
      * @access public
-     * @param string|null $target 目标(`env` / `config` / `routes` / `route` / `container`); null = 全部编译缓存
+     * @param CacheTarget|string|null $target 目标(枚举或名称; `route` 兼容 `routes`); null = 全部编译缓存
      * @return bool
      * @throws Exception 目标名非法
      */
-    public function clearCompile(?string $target=null): bool {
+    public function clearCompile(CacheTarget|string|null $target=null): bool {
         $root=$this->compileRoot();
         if($target===null) {
             $ok=true;
@@ -448,20 +439,31 @@ final class Cache implements CacheInterface {
                 $ok=false;
             return $ok;
         }
-        if($target==='env') {
+        $resolved=$target instanceof CacheTarget?$target:CacheTarget::tryFromName($target);
+        if($resolved===null)
+            throw new Exception('Cache compile target is invalid.',self::ERROR_INVALID_CLEAR_TARGET,array(
+                'target'=>$target
+            ));
+        if($resolved===CacheTarget::Env) {
             $ok=EnvCache::clear();
             if($ok)
                 EnvSnapshot::reset();
             return $ok;
         }
-        if($target==='view')
+        if($resolved===CacheTarget::View)
             return DirectoryCleaner::clear($root.'/view');
-        if(!array_key_exists($target,self::COMPILE_FILES))
+        $file=match($resolved) {
+            CacheTarget::Config=>'config.cache.php',
+            CacheTarget::Routes=>'routes.cache.php',
+            CacheTarget::Container=>'container.cache.php',
+            default=>null
+        };
+        if($file===null)
             throw new Exception('Cache compile target is invalid.',self::ERROR_INVALID_CLEAR_TARGET,array(
                 'target'=>$target
             ));
-        $ok=$this->removeFile($root.'/'.self::COMPILE_FILES[$target]);
-        if($target==='config') {
+        $ok=$this->removeFile($root.'/'.$file);
+        if($resolved===CacheTarget::Config) {
             $runtime=$this->runtimeCompileRoot();
             if($runtime!==$root)
                 $ok=$this->removeFile($runtime.'/config.cache.php')&&$ok;
@@ -660,7 +662,7 @@ final class Cache implements CacheInterface {
     /**
      * 判断值能否直接 var_export
      *
-     * - 数组递归检查(带深度保护); 对象/资源走序列化路径
+     * - 数组递归检查(带深度保护); 枚举按值导出, 其他对象与资源走序列化路径
      *
      * @access private
      * @param mixed $value 值
@@ -668,6 +670,8 @@ final class Cache implements CacheInterface {
      * @return bool
      */
     private function isExportable(mixed $value,int $depth=0): bool {
+        if($value instanceof UnitEnum)
+            return true;
         if(is_object($value)||is_resource($value))
             return false;
         if(!is_array($value))

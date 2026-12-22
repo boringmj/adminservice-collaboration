@@ -17,7 +17,6 @@ use function array_map;
 use function array_values;
 use function date_default_timezone_set;
 use function explode;
-use function in_array;
 use function is_array;
 use function is_file;
 use function is_string;

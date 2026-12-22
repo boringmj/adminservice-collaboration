@@ -2,6 +2,8 @@
 
 namespace AdminService\Worker;
 
+use base\StreamDisconnectPolicy;
+
 /**
  * 常驻 worker 响应
  *
@@ -42,7 +44,7 @@ final class WorkerResponse {
      * }> $cookies Cookie
      * @param string $body 正文
      * @param callable(callable(string):void):void|null $stream 流式响应生成器(非 null 时正文为空)
-     * @param 'stop'|'continue' $stream_on_disconnect 流式响应断开处理方式
+     * @param StreamDisconnectPolicy|'stop'|'continue' $stream_on_disconnect 流式响应断开处理方式
      */
     public function __construct(
         private int $status,
@@ -50,10 +52,13 @@ final class WorkerResponse {
         private array $cookies=array(),
         private string $body='',
         ?callable $stream=null,
-        string $stream_on_disconnect='stop'
+        StreamDisconnectPolicy|string $stream_on_disconnect=StreamDisconnectPolicy::Stop
     ) {
         $this->stream=$stream;
-        $this->stream_on_disconnect=$stream_on_disconnect==='continue'?'continue':'stop';
+        $mode=$stream_on_disconnect instanceof StreamDisconnectPolicy
+            ?$stream_on_disconnect->value
+            :$stream_on_disconnect;
+        $this->stream_on_disconnect=$mode==='continue'?'continue':'stop';
     }
 
     /**

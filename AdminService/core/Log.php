@@ -6,6 +6,7 @@ use AdminService\Config\Repository;
 use AdminService\Log\Logger;
 use AdminService\Log\Manager;
 use base\ConfigInterface;
+use base\LogLevel;
 
 use function error_log;
 
@@ -89,7 +90,7 @@ final class Log {
      * @return void
      */
     public static function debug(string $message,array $vars=array()): void {
-        self::writeTo(null,'debug',$message,$vars);
+        self::writeTo(null,LogLevel::Debug,$message,$vars);
     }
 
     /**
@@ -101,7 +102,7 @@ final class Log {
      * @return void
      */
     public static function info(string $message,array $vars=array()): void {
-        self::writeTo(null,'info',$message,$vars);
+        self::writeTo(null,LogLevel::Info,$message,$vars);
     }
 
     /**
@@ -113,7 +114,7 @@ final class Log {
      * @return void
      */
     public static function warning(string $message,array $vars=array()): void {
-        self::writeTo(null,'warning',$message,$vars);
+        self::writeTo(null,LogLevel::Warning,$message,$vars);
     }
 
     /**
@@ -125,7 +126,7 @@ final class Log {
      * @return void
      */
     public static function error(string $message,array $vars=array()): void {
-        self::writeTo(null,'error',$message,$vars);
+        self::writeTo(null,LogLevel::Error,$message,$vars);
     }
 
     /**
@@ -137,7 +138,7 @@ final class Log {
      * @return void
      */
     public static function write(string $message,array $vars=array()): void {
-        self::writeTo(null,'info',$message,$vars);
+        self::writeTo(null,LogLevel::Info,$message,$vars);
     }
 
     /**
@@ -145,12 +146,12 @@ final class Log {
      *
      * @access public
      * @param string|null $channel 渠道名
-     * @param string $level 级别
+     * @param LogLevel|string $level 级别(枚举或名称)
      * @param string $message 日志内容
      * @param array<string,mixed> $vars 绑定变量
      * @return void
      */
-    public static function writeTo(?string $channel,string $level,string $message,array $vars=array()): void {
+    public static function writeTo(?string $channel,LogLevel|string $level,string $message,array $vars=array()): void {
         self::manager()->write($channel,$level,$message,$vars);
     }
 

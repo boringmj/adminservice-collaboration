@@ -164,17 +164,20 @@ abstract class Response {
      *
      * - 生成器接收 `callable(string):void` 写入器, 每调用一次输出一段正文
      * - `on_disconnect=stop` 时客户端断开由写入器抛异常; `continue` 时写入器改为空操作
+     * - `on_disconnect` 同时接受 `StreamDisconnectPolicy` 枚举与字符串
      * - 设置后优先于普通返回内容; HEAD 与禁止正文的状态码不会调用生成器
      *
      * @access public
      * @param callable(callable(string):void):void $producer 生成器, 参数为正文写入器
      * @param string|null $content_type 内容类型(null = 沿用当前类型)
-     * @param array{on_disconnect?:'stop'|'continue'} $options 流式选项
+     * @param array{on_disconnect?:StreamDisconnectPolicy|'stop'|'continue'} $options 流式选项
      * @return static
      * @throws \InvalidArgumentException `on_disconnect` 取值无效
      */
     public function stream(callable $producer,?string $content_type=null,array $options=array()): static {
-        $mode=$options['on_disconnect']??'stop';
+        $mode=$options['on_disconnect']??StreamDisconnectPolicy::Stop;
+        if($mode instanceof StreamDisconnectPolicy)
+            $mode=$mode->value;
         if($mode!=='stop'&&$mode!=='continue')
             throw new \InvalidArgumentException('Unknown stream option on_disconnect: '.var_export($mode,true).'; expected stop or continue.');
         if($content_type!==null)

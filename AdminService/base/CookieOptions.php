@@ -28,7 +28,7 @@ final class CookieOptions {
      * @param string|null $domain 域名
      * @param bool|null $secure 是否仅 HTTPS
      * @param bool|null $httponly 是否禁止脚本访问
-     * @param string|null $samesite 跨站发送策略
+     * @param SameSite|string|null $samesite 跨站发送策略(枚举或字符串; null 使用配置默认值, 空串不设置)
      */
     public function __construct(
         public readonly string $value='',
@@ -37,7 +37,7 @@ final class CookieOptions {
         public readonly ?string $domain=null,
         public readonly ?bool $secure=null,
         public readonly ?bool $httponly=null,
-        public readonly ?string $samesite=null
+        public readonly SameSite|string|null $samesite=null
     ) {
     }
 
@@ -67,6 +67,16 @@ final class CookieOptions {
             self::assertIntegerOption($options['expire'],'expire');
             $expires=time()+(int)$options['expire'];
         }
+        $samesite=null;
+        if(isset($options['samesite'])) {
+            $raw=$options['samesite'];
+            if($raw instanceof SameSite)
+                $samesite=$raw;
+            elseif(is_scalar($raw))
+                $samesite=(string)$raw;
+            else
+                throw new \InvalidArgumentException('Cookie option "samesite" must be SameSite or string.');
+        }
         return new self(
             (string)($options['value']??''),
             $expires,
@@ -74,7 +84,7 @@ final class CookieOptions {
             isset($options['domain'])?(string)$options['domain']:null,
             isset($options['secure'])?(bool)$options['secure']:null,
             isset($options['httponly'])?(bool)$options['httponly']:null,
-            isset($options['samesite'])?(string)$options['samesite']:null
+            $samesite
         );
     }
 

@@ -2,10 +2,15 @@
 
 namespace AdminService;
 
+use base\NegotiationPolicy;
+
 use function array_key_exists;
 use function array_slice;
 use function explode;
+use function get_debug_type;
 use function is_numeric;
+use function is_scalar;
+use function var_export;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -25,6 +30,33 @@ use function trim;
  * - 只做纯计算, 不依赖请求/响应对象, 便于单独测试与复用
  */
 final class Negotiator {
+
+    /**
+     * 解析内容协商策略
+     *
+     * - 接受 `NegotiationPolicy` 枚举或 `strict` / `fallback` / `off` 字符串
+     * - 未知值抛 `AdminService\Exception`(-427)
+     *
+     * @access public
+     * @param mixed $policy 策略配置值
+     * @return NegotiationPolicy
+     * @throws Exception 策略值非法
+     */
+    public static function policy(mixed $policy): NegotiationPolicy {
+        if($policy instanceof NegotiationPolicy)
+            return $policy;
+        if(is_string($policy)) {
+            $resolved=NegotiationPolicy::tryFrom($policy);
+            if($resolved!==null)
+                return $resolved;
+        }
+        $value_text=is_scalar($policy)||$policy===null?var_export($policy,true):get_debug_type($policy);
+        throw new Exception('Response negotiation policy "response.default.negotiation" must be one of "off", "fallback", "strict", got '.$value_text.'.',-427,array(
+            'key'=>'response.default.negotiation',
+            'policy'=>$policy,
+            'allowed'=>array('off','fallback','strict')
+        ));
+    }
 
     /**
      * 解析Accept头

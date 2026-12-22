@@ -6,8 +6,10 @@ use AdminService\Config;
 use AdminService\Config\Repository;
 use AdminService\Exception;
 use AdminService\Runtime;
+use base\CacheCompileMode;
 use base\ConfigInterface;
 use Closure;
+use UnitEnum;
 
 use function array_key_exists;
 use function dirname;
@@ -16,7 +18,6 @@ use function file_put_contents;
 use function filemtime;
 use function filesize;
 use function function_exists;
-use function in_array;
 use function is_array;
 use function is_dir;
 use function is_file;
@@ -149,14 +150,33 @@ final class CompileStore {
     /**
      * 当前编译缓存模式
      *
+     * - 配置值同时接受 `CacheCompileMode` 枚举与字符串; 非法值回落 `auto`
+     *
      * @access public
      * @return string auto / always / off
      */
     public function mode(): string {
+        return $this->modeEnum()->value;
+    }
+
+    /**
+     * 当前编译缓存模式(枚举)
+     *
+     * @access public
+     * @return CacheCompileMode
+     */
+    public function modeEnum(): CacheCompileMode {
         if(!self::flagEnabled($this->config()->get('cache.compile.enabled',true)))
-            return 'off';
-        $mode=$this->config()->get('cache.compile.mode','auto');
-        return in_array($mode,array('auto','always','off'),true)?$mode:'auto';
+            return CacheCompileMode::Off;
+        $mode=$this->config()->get('cache.compile.mode',CacheCompileMode::Auto);
+        if($mode instanceof CacheCompileMode)
+            return $mode;
+        if(is_string($mode)) {
+            $resolved=CacheCompileMode::tryFrom($mode);
+            if($resolved!==null)
+                return $resolved;
+        }
+        return CacheCompileMode::Auto;
     }
 
     /**
@@ -297,9 +317,9 @@ final class CompileStore {
         $path=$this->config()->get('cache.path');
         if(!is_string($path)||trim($path)==='')
             return false;
-        $mode=$this->mode();
-        return $mode!=='off'&&$this->enabledFor($name)
-            &&!($mode==='auto'&&!$this->force&&$this->skipOnDebug($name));
+        $mode=$this->modeEnum();
+        return $mode!==CacheCompileMode::Off&&$this->enabledFor($name)
+            &&!($mode===CacheCompileMode::Auto&&!$this->force&&$this->skipOnDebug($name));
     }
 
     /**
@@ -390,10 +410,10 @@ final class CompileStore {
      * @return bool
      */
     public function shouldValidate(): bool {
-        $mode=$this->mode();
-        if($mode==='always')
+        $mode=$this->modeEnum();
+        if($mode===CacheCompileMode::Always)
             return true;
-        if($mode==='off')
+        if($mode===CacheCompileMode::Off)
             return false;
         return (bool)$this->config()->get('app.debug',false);
     }
@@ -549,6 +569,8 @@ final class CompileStore {
      * @return bool
      */
     private function isExportable(mixed $value,int $depth=0): bool {
+        if($value instanceof UnitEnum)
+            return true;
         if(is_object($value)||is_resource($value)||$value instanceof Closure)
             return false;
         if(!is_array($value))

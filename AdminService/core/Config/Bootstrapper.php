@@ -9,6 +9,7 @@ use AdminService\Config as ConfigFacade;
 use AdminService\Database\DatabaseConfig;
 use AdminService\Exception;
 use AdminService\Runtime;
+use base\CacheCompileMode;
 use base\Database\Db as BaseDb;
 
 use function array_filter;
@@ -19,6 +20,7 @@ use function explode;
 use function in_array;
 use function is_array;
 use function is_file;
+use function is_string;
 use function realpath;
 use function scandir;
 use function sha1_file;
@@ -507,13 +509,18 @@ final class Bootstrapper {
      *
      * @access private
      * @param Env $env `.env` 快照
-     * @return string auto / always / off
+     * @return CacheCompileMode
      */
-    private function compileMode(Env $env): string {
+    private function compileMode(Env $env): CacheCompileMode {
         if(!$this->compileEnabled($env))
-            return 'off';
+            return CacheCompileMode::Off;
         $mode=$env->get('CACHE_COMPILE_MODE','auto');
-        return in_array($mode,array('auto','always','off'),true)?$mode:'auto';
+        if(is_string($mode)) {
+            $resolved=CacheCompileMode::tryFrom($mode);
+            if($resolved!==null)
+                return $resolved;
+        }
+        return CacheCompileMode::Auto;
     }
 
     /**

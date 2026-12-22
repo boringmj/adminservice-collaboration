@@ -7,6 +7,7 @@ use base\ConfigInterface;
 use base\Container as ContainerContract;
 use base\Cookie as CookieContract;
 use base\CookieOptions;
+use base\NegotiationPolicy;
 use base\Request;
 use base\Response as BaseResponse;
 use AdminService\ResponseProcessor\Http;
@@ -197,6 +198,19 @@ final class Response extends BaseResponse {
     }
 
     /**
+     * 当前内容协商策略
+     *
+     * - 配置同时接受 `NegotiationPolicy` 枚举与字符串
+     * - 非法值抛 `AdminService\Exception`(-427)
+     *
+     * @access private
+     * @return NegotiationPolicy
+     */
+    private function negotiationPolicy(): NegotiationPolicy {
+        return Negotiator::policy($this->config()->get('response.default.negotiation',NegotiationPolicy::Strict));
+    }
+
+    /**
      * 是否启用自动内容协商
      *
      * - `off`: 不读取 Accept, 不触发 406, 也不自动追加 Vary
@@ -205,7 +219,7 @@ final class Response extends BaseResponse {
      * @return bool
      */
     private function negotiationEnabled(): bool {
-        return $this->config()->get('response.default.negotiation','strict')!=='off';
+        return $this->negotiationPolicy()!==NegotiationPolicy::Off;
     }
 
     /**
@@ -216,12 +230,10 @@ final class Response extends BaseResponse {
      * - `off`: 不进入协商, 由 {@see negotiationEnabled()} 提前短路
      *
      * @access private
-     * @return string
+     * @return NegotiationPolicy
      */
-    private function negotiationFailurePolicy(): string {
-        return $this->config()->get('response.default.negotiation','strict')==='fallback'
-            ?'fallback'
-            :'strict';
+    private function negotiationFailurePolicy(): NegotiationPolicy {
+        return $this->negotiationPolicy();
     }
 
     /**
@@ -249,7 +261,7 @@ final class Response extends BaseResponse {
                 if($rendered!==null)
                     $this->rendered($rendered);
             } elseif($accept!==''&&$this->status()>=200&&$this->status()<300
-                &&$this->hasResponseBody()&&$this->negotiationFailurePolicy()==='strict') {
+                &&$this->hasResponseBody()&&$this->negotiationFailurePolicy()===NegotiationPolicy::Strict) {
                 // 客户端明确列出的类型都不可用: 不再静默回落
                 HttpError::notAcceptable()->apply($this);
             }

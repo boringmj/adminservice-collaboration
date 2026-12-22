@@ -13,6 +13,7 @@ use AdminService\Router\RouteItem;
 use AdminService\Router\Router;
 use base\Attribute\Method;
 use base\Attribute\Produces;
+use base\NegotiationPolicy;
 use base\Response;
 use Tests\Fixtures\ProducesController;
 
@@ -187,6 +188,22 @@ class RouteProducesTest extends TestCase {
         $this->expectException(\AdminService\Exception::class);
         $this->expectExceptionCode(-427);
         $this->dispatch('/p/json','GET',array('Accept'=>'text/html'));
+    }
+
+    /**
+     * 测试: 策略配置接受枚举值
+     *
+     * @return void
+     */
+    public function testPolicyEnumAccepted(): void {
+        $this->useRoutes("\$router->get('/p/json',array(\\Tests\\Fixtures\\ProducesController::class,'jsonOnly'));");
+        $configs=Config::all();
+        $configs['response']['default']['negotiation']=NegotiationPolicy::Off;
+        set_config($configs);
+        $this->dispatch('/p/json','GET',array('Accept'=>'text/html'));
+        $this->assertSame('application/json',$this->response()->contentType());
+        $this->assertSame(200,$this->response()->status());
+        $this->assertSame('',$this->response()->header('Vary'));
     }
 
     /**

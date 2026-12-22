@@ -6,6 +6,7 @@ use AdminService\Http\HttpError;
 use base\Attribute\AutowireProperty;
 use base\ConfigInterface;
 use base\Container as ContainerContract;
+use base\NegotiationPolicy;
 
 use base\Response;
 use base\Route as BaseRoute;
@@ -232,15 +233,9 @@ final class Route extends BaseRoute {
         $produces=$route->getProduces();
         if($produces===array())
             return true;
-        $policy=(string)$this->config()->get('response.default.negotiation','strict');
-        if(!in_array($policy,array('off','fallback','strict'),true))
-            throw new Exception('Response produces negotiation policy must be one of "off", "fallback", "strict".',-427,array(
-                'key'=>'response.default.negotiation',
-                'policy'=>$policy,
-                'allowed'=>array('off','fallback','strict')
-            ));
+        $policy=Negotiator::policy($this->config()->get('response.default.negotiation',NegotiationPolicy::Strict));
         // off: 不读 Accept、不追加 Vary、不返回 406
-        if($policy==='off') {
+        if($policy===NegotiationPolicy::Off) {
             $response->contentType($produces[0]);
             return true;
         }
@@ -255,7 +250,7 @@ final class Route extends BaseRoute {
             $response->contentType($type);
             return true;
         }
-        if($policy==='fallback') {
+        if($policy===NegotiationPolicy::Fallback) {
             $response->contentType($produces[0]);
             return true;
         }

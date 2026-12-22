@@ -4,6 +4,7 @@ namespace AdminService\Log;
 
 use AdminService\Runtime;
 use base\ConfigInterface;
+use base\LogLevel;
 
 use function addslashes;
 use function array_search;
@@ -95,13 +96,14 @@ final class Manager {
      *
      * @access public
      * @param string|null $channel 渠道名(null = 配置的默认渠道)
-     * @param string $level 级别
+     * @param LogLevel|string $level 级别(枚举或名称)
      * @param string $message 日志内容(支持 `{变量名}` 绑定)
      * @param array<string,mixed> $vars 绑定变量
      * @return void
-     * @throws LogException 渠道名非法
+     * @throws LogException 渠道名非法或级别非法
      */
-    public function write(?string $channel,string $level,string $message,array $vars=array()): void {
+    public function write(?string $channel,LogLevel|string $level,string $message,array $vars=array()): void {
+        $level=$level instanceof LogLevel?$level->value:$level;
         if(!isset(self::LEVELS[$level]))
             throw new LogException('日志级别不合法: '.$level);
         $weight=self::LEVELS[$level];
@@ -193,7 +195,9 @@ final class Manager {
      * @return string
      */
     private function threshold(): string {
-        $level=$this->config->get('log.level','debug');
+        $level=$this->config->get('log.level',LogLevel::Debug);
+        if($level instanceof LogLevel)
+            return $level->value;
         if(!is_string($level)||!isset(self::LEVELS[$level]))
             throw new LogException('日志级别配置不合法: '.var_export($level,true));
         return $level;

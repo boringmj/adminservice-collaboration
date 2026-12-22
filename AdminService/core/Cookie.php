@@ -5,14 +5,17 @@ namespace AdminService;
 use base\ConfigInterface;
 use base\Cookie as BaseCookie;
 use base\CookieOptions;
+use base\SameSite;
 
-use function in_array;
 use function is_array;
+use function is_scalar;
+use function is_string;
 use function preg_match;
 use function setcookie;
 use function strtolower;
 use function time;
 use function ucfirst;
+use function var_export;
 
 /**
  * Cookie 下发服务
@@ -175,7 +178,7 @@ final class Cookie extends BaseCookie {
     /**
      * 归一化 Cookie 属性
      *
-     * - 未给属性时套用配置默认值; SameSite 只接受 Lax / Strict / None
+     * - 未给属性时套用配置默认值; SameSite 接受 SameSite 枚举或 Lax / Strict / None 字符串
      *
      * @access private
      * @param CookieOptions|string $value 属性或值
@@ -192,19 +195,27 @@ final class Cookie extends BaseCookie {
      */
     private function normalize(CookieOptions|string $value): array {
         $options=$value instanceof CookieOptions?$value:new CookieOptions($value);
-        $samesite=(string)($options->samesite??$this->config->get('cookie.samesite','Lax'));
-        $secure=(bool)($options->secure??$this->config->get('cookie.secure',false));
-        if($samesite!=='') {
-            $samesite=ucfirst(strtolower($samesite));
-            if(!in_array($samesite,array('Lax','Strict','None'),true))
+        $samesite_raw=$options->samesite??$this->config->get('cookie.samesite',SameSite::Lax);
+        if($samesite_raw instanceof SameSite)
+            $samesite=$samesite_raw->value;
+        elseif($samesite_raw===null)
+            $samesite='';
+        elseif(is_scalar($samesite_raw)) {
+            $samesite=ucfirst(strtolower((string)$samesite_raw));
+            if($samesite!==''&&SameSite::tryFrom($samesite)===null)
                 throw new Exception('Cookie SameSite value is invalid: '.$samesite,self::ERROR_INVALID_SAMESITE,array(
                     'samesite'=>$samesite
                 ));
-            if($samesite==='None'&&!$secure)
-                throw new Exception('Cookie SameSite=None requires secure=true',self::ERROR_SAMESITE_REQUIRES_SECURE,array(
-                    'samesite'=>$samesite
-                ));
+        } else {
+            throw new Exception('Cookie SameSite value is invalid: '.var_export($samesite_raw,true),self::ERROR_INVALID_SAMESITE,array(
+                'samesite'=>$samesite_raw
+            ));
         }
+        $secure=(bool)($options->secure??$this->config->get('cookie.secure',false));
+        if($samesite===SameSite::None->value&&!$secure)
+            throw new Exception('Cookie SameSite=None requires secure=true',self::ERROR_SAMESITE_REQUIRES_SECURE,array(
+                'samesite'=>$samesite
+            ));
         $path=(string)($options->path??$this->config->get('cookie.path',''));
         $domain=(string)($options->domain??$this->config->get('cookie.domain',''));
         foreach(array('value'=>$options->value,'path'=>$path,'domain'=>$domain) as $field=>$item) {

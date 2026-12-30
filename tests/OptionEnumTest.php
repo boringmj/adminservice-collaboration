@@ -344,6 +344,32 @@ class OptionEnumTest extends TestCase {
     }
 
     /**
+     * 测试: 混合枚举与白名单对象的缓存值可读写
+     *
+     * @return void
+     */
+    public function testCacheStoresMixedEnumAndWhitelistedObject(): void {
+        $cache=new Cache(new Repository(array(
+            'cache'=>array(
+                'path'=>$this->dir.'/cache',
+                'dir_mode'=>0755,
+                'default_ttl'=>60,
+                'gc_probability'=>0,
+                'unserialize_allowed_classes'=>array(\DateTimeImmutable::class)
+            )
+        )));
+        $value=array(
+            'level'=>LogLevel::Info,
+            'at'=>new \DateTimeImmutable('2026-01-01T00:00:00+00:00')
+        );
+        $this->assertTrue($cache->set('mixed',$value));
+        $loaded=$cache->get('mixed');
+        $this->assertIsArray($loaded);
+        $this->assertSame(LogLevel::Info,$loaded['level']);
+        $this->assertInstanceOf(\DateTimeImmutable::class,$loaded['at']);
+    }
+
+    /**
      * 测试: 编译缓存允许导出枚举值
      *
      * @return void

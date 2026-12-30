@@ -863,6 +863,25 @@ class CacheTest extends TestCase {
     }
 
     /**
+     * 测试: 单目标清理不跟随编译缓存根符号链接
+     *
+     * @return void
+     */
+    public function testClearCompileDoesNotFollowSymlinkedCompileRoot(): void {
+        $target=$this->dir.'/target_compile';
+        mkdir($target,0755,true);
+        file_put_contents($target.'/routes.cache.php','<?php return array();');
+        $root=$this->dir.'/cache_link';
+        mkdir($root,0755,true);
+        if(!@symlink($target,$root.'/compile'))
+            $this->markTestSkipped('当前系统无法创建目录符号链接');
+        $cache=new Cache($this->makeConfig(array('path'=>$root)));
+        $this->assertFalse($cache->clearCompile('routes'),'符号链接编译目录应返回失败');
+        $this->assertTrue(is_file($target.'/routes.cache.php'),'符号链接目标不得被清理');
+        $this->assertTrue(is_link($root.'/compile'),'符号链接本身应保留');
+    }
+
+    /**
      * 测试: 编译缓存根解析为当前目录或文件系统根时拒绝使用
      *
      * @return void

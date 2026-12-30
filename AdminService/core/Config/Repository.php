@@ -4,10 +4,12 @@ namespace AdminService\Config;
 
 use AdminService\exception\ConfigException;
 use base\ConfigInterface;
+use UnitEnum;
 
 use function array_key_exists;
 use function count;
 use function explode;
+use function get_debug_type;
 use function gettype;
 use function in_array;
 use function is_array;
@@ -283,6 +285,16 @@ final class Repository implements ConfigInterface {
             if(is_bool($env_value)||$env_value===null)
                 return (bool)$env_value;
             return !in_array(strtolower((string)$env_value),array('false','null','0',''),true);
+        }
+        // 枚举配置项按字符串类型校验覆盖值, 保留原有字符串配置的大小写容错
+        if($file_value instanceof UnitEnum) {
+            if(!is_string($env_value))
+                throw new ConfigException(
+                    '配置项 "'.$key.'" 的 env 覆盖值 '.var_export($env_value,true).
+                        ' 无法转换为配置文件里的类型('.get_debug_type($file_value).')',
+                    100907
+                );
+            return $env_value;
         }
         // 覆盖值必须能转成配置文件里值的类型
         if(((is_int($file_value)||is_float($file_value))&&!is_numeric($env_value))

@@ -450,6 +450,9 @@ final class Cache implements CacheInterface {
                 EnvSnapshot::reset();
             return $ok;
         }
+        // 不跟随符号链接, 避免清理范围越过配置的缓存目录
+        if(is_link($root))
+            return false;
         if($resolved===CacheTarget::View)
             return DirectoryCleaner::clear($root.'/view');
         $file=match($resolved) {
@@ -465,8 +468,12 @@ final class Cache implements CacheInterface {
         $ok=$this->removeFile($root.'/'.$file);
         if($resolved===CacheTarget::Config) {
             $runtime=$this->runtimeCompileRoot();
-            if($runtime!==$root)
-                $ok=$this->removeFile($runtime.'/config.cache.php')&&$ok;
+            if($runtime!==$root) {
+                if(is_link($runtime))
+                    $ok=false;
+                else
+                    $ok=$this->removeFile($runtime.'/config.cache.php')&&$ok;
+            }
         }
         return $ok;
     }
@@ -640,7 +647,7 @@ final class Cache implements CacheInterface {
     /**
      * 编码缓存值
      *
-     * - 纯标量/纯数组直接 var_export; 对象等走 serialize + base64
+     * - 纯标量/纯数组与枚举直接 var_export; 其他对象与资源走 serialize + base64
      *
      * @access private
      * @param mixed $value 缓存值
@@ -705,6 +712,9 @@ final class Cache implements CacheInterface {
             ));
         if(is_resource($value)||$value instanceof Closure)
             throw new Exception('Cache value contains a resource or closure.',self::ERROR_ENCODE_FAILED);
+        // 枚举由 PHP 原生序列化, 不受对象反序列化白名单限制
+        if($value instanceof UnitEnum)
+            return;
         if(is_object($value)) {
             if($allowed!==true&&($allowed===false||!in_array(get_class($value),$allowed,true)))
                 throw new Exception('Cache value contains a class not allowed by cache.unserialize_allowed_classes.',self::ERROR_ENCODE_FAILED,array(

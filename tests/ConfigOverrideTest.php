@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 use AdminService\Config\Env;
 use AdminService\Config\Repository;
 use AdminService\exception\ConfigException;
+use base\SameSite;
 
 use function explode;
 use function implode;
@@ -173,6 +174,29 @@ class ConfigOverrideTest extends TestCase {
                 $this->assertStringContainsString($value,$e->getMessage());
             }
         }
+    }
+
+    /**
+     * 测试: 枚举配置项的 env 覆盖仍按字符串类型校验
+     *
+     * - 非字符串覆盖(如 `false`)抛 `ConfigException`, 不再绕过类型校验
+     * - 字符串覆盖按原字符串返回, 保留消费方的大小写容错; `null` 保留配置文件枚举值
+     *
+     * @return void
+     */
+    public function testEnumConfigOverrideRequiresString(): void {
+        $configs=array('cookie'=>array('samesite'=>SameSite::Strict));
+        try {
+            new Repository($configs,$this->env('cookie.samesite=false'));
+            $this->fail('枚举配置项的非字符串覆盖应当抛 ConfigException');
+        } catch(ConfigException $e) {
+            $this->assertStringContainsString('cookie.samesite',$e->getMessage());
+            $this->assertStringContainsString('false',$e->getMessage());
+        }
+        $repo=new Repository($configs,$this->env('cookie.samesite=lax'));
+        $this->assertSame('lax',$repo->get('cookie.samesite'));
+        $repo=new Repository($configs,$this->env('cookie.samesite=null'));
+        $this->assertSame(SameSite::Strict,$repo->get('cookie.samesite'));
     }
 
     /**

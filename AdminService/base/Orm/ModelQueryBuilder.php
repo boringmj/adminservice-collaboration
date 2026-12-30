@@ -8,6 +8,8 @@ use base\Database\Query\Query;
 use base\Database\Result\ResultInterface;
 use base\Database\Sql\Definition\Field;
 use base\Database\Sql\Definition\Table;
+use base\Database\Type\JoinType;
+use base\Database\Type\LockType;
 use base\Database\Type\Operator;
 use base\Database\Type\OrderDirection;
 use base\Database\Type\StatementType;
@@ -148,10 +150,10 @@ class ModelQueryBuilder {
      * @access public
      * @param string|Field $field 字段
      * @param mixed $value 值
-     * @param string $operator 操作符
+     * @param Operator|string $operator 操作符(枚举或字符串)
      * @return static
      */
-    public function where(string|Field $field,mixed $value=null,string $operator=Operator::EQ): static {
+    public function where(string|Field $field,mixed $value=null,Operator|string $operator=Operator::EQ): static {
         $this->query->where($field,$value,$operator);
         return $this;
     }
@@ -228,12 +230,12 @@ class ModelQueryBuilder {
      * 追加关联查询
      *
      * @access public
-     * @param string $type 关联类型
+     * @param JoinType|string $type 关联类型(枚举或字符串)
      * @param string|Table $table 关联表
-     * @param array<array{0:string,1:string,2:mixed}> $on 关联条件([左字段, 操作符, 右字段])
+     * @param array<array{0:string,1:Operator|string,2:mixed}> $on 关联条件([左字段, 操作符, 右字段])
      * @return static
      */
-    public function join(string $type,string|Table $table,array $on): static {
+    public function join(JoinType|string $type,string|Table $table,array $on): static {
         $this->query->join($type,$table,$on);
         return $this;
     }
@@ -243,10 +245,10 @@ class ModelQueryBuilder {
      *
      * @access public
      * @param string|Field $field 字段
-     * @param string $direction 方向
+     * @param OrderDirection|string $direction 方向(枚举或字符串)
      * @return static
      */
-    public function order(string|Field $field,string $direction=OrderDirection::ASC): static {
+    public function order(string|Field $field,OrderDirection|string $direction=OrderDirection::ASC): static {
         $this->query->order($field,$direction);
         return $this;
     }
@@ -256,10 +258,10 @@ class ModelQueryBuilder {
      *
      * @access public
      * @param string|Field $field 字段
-     * @param string $direction 方向
+     * @param OrderDirection|string $direction 方向
      * @return static
      */
-    public function orderBy(string|Field $field,string $direction=OrderDirection::ASC): static {
+    public function orderBy(string|Field $field,OrderDirection|string $direction=OrderDirection::ASC): static {
         return $this->order($field,$direction);
     }
 
@@ -315,10 +317,10 @@ class ModelQueryBuilder {
      * 设置行锁
      *
      * @access public
-     * @param string $type 锁类型
+     * @param LockType|string $type 锁类型(枚举或字符串)
      * @return static
      */
-    public function lock(string $type='update'): static {
+    public function lock(LockType|string $type=LockType::Update): static {
         $this->query->lock($type);
         return $this;
     }

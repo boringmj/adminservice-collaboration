@@ -11,6 +11,8 @@ use base\Database\Sql\Definition\StatementDefinitionInterface;
 use base\Database\Sql\Definition\Table;
 use base\Database\Sql\Definition\Where;
 use base\Database\Sql\Type\CompileFeature;
+use base\Database\Type\JoinType;
+use base\Database\Type\LockType;
 use base\Database\Type\Operator;
 use base\Database\Type\StatementType;
 
@@ -52,7 +54,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
         $writer=new SqlWriter($context->getDialect(),$inline);
         // 构建逻辑表名→实际表名映射, 供限定字段编译重写
         $writer->setTableMap($this->buildTableMap($context,$definition));
-        switch($definition->getType()) {
+        switch(StatementType::tryFrom($definition->getType())) {
             case StatementType::SELECT:
                 $this->compileSelect($definition,$context,$writer,false);
                 break;
@@ -304,7 +306,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
     ): void {
         foreach($joins as $join) {
             // MySQL 不支持 FULL JOIN, 在编译期报错
-            if($join->getType()==='full')
+            if($join->getType()===JoinType::Full->value)
                 throw new CompilerException('MySQL does not support FULL JOIN.',100518,array(
                     'table'=>$join->getTable()->getName()
                 ));
@@ -427,7 +429,8 @@ final class MysqlCompiler implements SqlCompilerInterface {
     ): void {
         $writer->append($this->fieldSql($writer,$context,$where->getField()));
         $operator=$where->getOperator();
-        switch($operator) {
+        $resolved=$operator===null?null:Operator::tryFrom($operator);
+        switch($resolved) {
             case Operator::IS_NULL:
             case Operator::IS_NOT_NULL:
                 $writer->append(' '.$operator);
@@ -511,9 +514,9 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @return void
      */
     private function writeLock(SqlWriter $writer,?string $lock): void {
-        if($lock==='shared')
+        if($lock===LockType::Shared->value)
             $writer->append(' LOCK IN SHARE MODE');
-        elseif($lock==='update')
+        elseif($lock===LockType::Update->value)
             $writer->append(' FOR UPDATE');
     }
 

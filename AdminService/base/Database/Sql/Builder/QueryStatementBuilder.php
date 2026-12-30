@@ -10,7 +10,6 @@ use base\Database\Sql\Definition\StatementDefinitionInterface;
 use base\Database\Type\StatementType;
 
 use function get_debug_type;
-use function in_array;
 
 /**
  * 查询语句构建器
@@ -34,15 +33,9 @@ final class QueryStatementBuilder implements StatementBuilderInterface {
                 'query'=>get_debug_type($query)
             ));
         $type=$query->getType();
+        $statementType=StatementType::tryFrom($type);
         // 校验语句类型
-        if(!in_array($type,array(
-            StatementType::SELECT,
-            StatementType::FIND,
-            StatementType::COUNT,
-            StatementType::INSERT,
-            StatementType::UPDATE,
-            StatementType::DELETE
-        ),true))
+        if($statementType===null)
             throw new QueryException('Invalid statement type.',100701,array(
                 'type'=>$type
             ));
@@ -50,13 +43,13 @@ final class QueryStatementBuilder implements StatementBuilderInterface {
         if($query->getTable()===null)
             throw new QueryException('Table not set.',100702);
         // 更新/删除必须带查询条件
-        if(($type===StatementType::UPDATE||$type===StatementType::DELETE)&&!$query->hasWhere())
+        if(($statementType===StatementType::UPDATE||$statementType===StatementType::DELETE)&&!$query->hasWhere())
             throw new QueryException('Update/Delete must have where condition.',100703);
         // 插入必须携带数据
-        if($type===StatementType::INSERT&&empty($query->getRows()))
+        if($statementType===StatementType::INSERT&&empty($query->getRows()))
             throw new QueryException('Insert requires data.',100704);
         // 更新必须携带数据
-        if($type===StatementType::UPDATE&&empty($query->getSets()))
+        if($statementType===StatementType::UPDATE&&empty($query->getSets()))
             throw new QueryException('Update requires data.',100705);
         return new StatementDefinition(
             $type,

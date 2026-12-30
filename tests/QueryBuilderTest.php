@@ -10,6 +10,9 @@ use base\Database\Connection\PdoConnectionSession;
 use base\Database\Db;
 use base\Database\Query\QueryBuilder;
 use base\Database\Sql\Dialect\MysqlDialect;
+use base\Database\Type\LockType;
+use base\Database\Type\Operator;
+use base\Database\Type\OrderDirection;
 use Tests\Fixtures\FakePdo;
 
 /**
@@ -45,6 +48,24 @@ class QueryBuilderTest extends TestCase {
         $rows=$builder->where('status',1)->get();
         $this->assertSame([['id'=>1,'name'=>'a'],['id'=>2,'name'=>'b']],$rows);
         $this->assertSame('SELECT * FROM `users` WHERE `status` = ?',$pdo->executed[0]);
+    }
+
+    /**
+     * 测试查询构建器接受枚举选项
+     * @return void
+     */
+    public function testEnumOptions(): void {
+        $pdo=new FakePdo();
+        $pdo->selectRows=[['id'=>1]];
+        $builder=new QueryBuilder($this->createDb($pdo),'users');
+        $builder->where('age',18,Operator::GTE)
+            ->order('id',OrderDirection::DESC)
+            ->lock(LockType::Shared)
+            ->get();
+        $this->assertSame(
+            'SELECT * FROM `users` WHERE `age` >= ? ORDER BY `id` DESC LOCK IN SHARE MODE',
+            $pdo->executed[0]
+        );
     }
 
     /**

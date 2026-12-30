@@ -3,10 +3,11 @@
 namespace base\Database\Sql\Definition;
 
 use base\Database\Exception\QueryException;
+use base\Database\Type\JoinType;
+use base\Database\Type\Operator;
 
-use function array_keys;
-use function array_values;
 use function in_array;
+use function is_string;
 use function strtolower;
 use function strtoupper;
 
@@ -20,13 +21,13 @@ final class Join {
 
     /**
      * 支持的关联类型
-     * @var array
+     * @var array<string,string>
      */
     public const TYPES=array(
-        'inner'=>'INNER JOIN',
-        'left'=>'LEFT JOIN',
-        'right'=>'RIGHT JOIN',
-        'full'=>'FULL JOIN',
+        JoinType::Inner->value=>'INNER JOIN',
+        JoinType::Left->value=>'LEFT JOIN',
+        JoinType::Right->value=>'RIGHT JOIN',
+        JoinType::Full->value=>'FULL JOIN',
     );
 
     /**
@@ -43,53 +44,62 @@ final class Join {
 
     /**
      * 关联条件列表
-     * @var array
+     * @var array<int,array{0:Field,1:string,2:Field|scalar|Literal}>
      */
     private array $conditions;
 
     /**
      * 允许的操作符
-     * @var array
+     * @var list<string>
      */
     public const OPERATORS=array(
-        '=',
-        '!=',
-        '<>',
-        '>',
-        '<',
-        '>=',
-        '<=',
-        'LIKE',
-        'NOT LIKE',
+        Operator::EQ->value,
+        Operator::NEQ->value,
+        Operator::NEQ_ANSI->value,
+        Operator::GT->value,
+        Operator::LT->value,
+        Operator::GTE->value,
+        Operator::LTE->value,
+        Operator::LIKE->value,
+        Operator::NOT_LIKE->value,
     );
 
     /**
      * 构造方法
      *
      * @access public
-     * @param string $type 关联类型(inner/left/right/full, 不区分大小写)
+     * @param JoinType|string $type 关联类型(枚举或 inner/left/right/full, 不区分大小写)
      * @param Table $table 关联表
-     * @param array<array{0:Field,1:string,2:mixed}> $conditions 关联条件列表
+     * @param array<array{0:Field,1:Operator|string,2:mixed}> $conditions 关联条件列表
      * @throws QueryException
      */
-    public function __construct(string $type,Table $table,array $conditions) {
-        $type=strtolower($type);
-        if(!in_array($type,array_keys(self::TYPES),true))
+    public function __construct(JoinType|string $type,Table $table,array $conditions) {
+        $type=$type instanceof JoinType?$type->value:strtolower($type);
+        if(JoinType::tryFrom($type)===null)
             throw new QueryException('Unsupported join type.',100511,array(
                 'type'=>$type
             ));
         if(empty($conditions))
             throw new QueryException('Join requires at least one condition.',100512);
+        $normalized=array();
         foreach($conditions as $condition) {
             $operator=$condition[1]??null;
-            if($operator===null||!in_array(strtoupper($operator),self::OPERATORS,true))
+            if($operator instanceof Operator)
+                $operator=$operator->value;
+            elseif(is_string($operator))
+                $operator=strtoupper($operator);
+            else
+                $operator=null;
+            if($operator===null||!in_array($operator,self::OPERATORS,true))
                 throw new QueryException('Unsupported join operator.',100512,array(
                     'condition'=>$condition
                 ));
+            $condition[1]=$operator;
+            $normalized[]=$condition;
         }
         $this->type=$type;
         $this->table=$table;
-        $this->conditions=array_values($conditions);
+        $this->conditions=$normalized;
     }
 
     /**
@@ -128,7 +138,7 @@ final class Join {
      * - 每个条件为 array{0: Field, 1: string, 2: Field|scalar|Literal}, 标量/Literal 右值在编译时作为参数绑定
      *
      * @access public
-     * @return array
+     * @return array<int,array{0:Field,1:string,2:Field|scalar|Literal}>
      */
     public function getConditions(): array {
         return $this->conditions;

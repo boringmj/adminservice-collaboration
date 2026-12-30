@@ -2,9 +2,9 @@
 namespace base\Database\Type;
 
 /**
- * 查询类型
- * 
- * - 出于兼容性考虑, 不使用8.1 新增的枚举类型
+ * 查询类型(位掩码)
+ *
+ * - 支持按位组合; 位掩码不适合原生枚举, 保留整数常量
  */
 final class QueryType {
 

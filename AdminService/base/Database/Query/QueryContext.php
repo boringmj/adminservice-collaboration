@@ -6,8 +6,6 @@ use base\Database\Exception\QueryException;
 use base\Database\Type\QueryType;
 use base\Database\Type\StatementType;
 
-use function in_array;
-
 /**
  * 查询上下文
  *
@@ -97,11 +95,8 @@ final class QueryContext implements QueryContextInterface {
      * @return int
      */
     private static function inferQueryType(int $statementType): int {
-        if(in_array($statementType,array(
-            StatementType::INSERT,
-            StatementType::UPDATE,
-            StatementType::DELETE
-        ),true))
+        $type=StatementType::tryFrom($statementType);
+        if($type===StatementType::INSERT||$type===StatementType::UPDATE||$type===StatementType::DELETE)
             return QueryType::WRITE;
         return QueryType::READ;
     }

@@ -3,22 +3,20 @@
 namespace base\Database\Type;
 
 /**
- * 排序方向常量(通用 ANSI SQL)
+ * 排序方向
  *
- * - 供 order()/orderBy() 的方向参数使用; 亦可直接传字面量(内部统一转大写)
+ * - 排序入口的方向参数同时接受枚举与字面量字符串(内部统一转大写)
  */
-final class OrderDirection {
+enum OrderDirection: string {
 
     /**
      * 升序
-     * @var string
      */
-    public const ASC='ASC';
+    case ASC='ASC';
 
     /**
      * 降序
-     * @var string
      */
-    public const DESC='DESC';
+    case DESC='DESC';
 
 }

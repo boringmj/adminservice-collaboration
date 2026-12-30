@@ -2,6 +2,12 @@
 
 namespace base\Database\Sql\Definition;
 
+use base\Database\Exception\QueryException;
+use base\Database\Type\LockType;
+use base\Database\Type\StatementType;
+
+use function strtolower;
+
 /**
  * 语句定义
  *
@@ -93,7 +99,7 @@ final class StatementDefinition implements StatementDefinitionInterface {
      * 构造方法
      *
      * @access public
-     * @param int $type 语句类型
+     * @param StatementType|int $type 语句类型(枚举或原有整数)
      * @param Table|null $table 主表
      * @param array<array{0:Field,1:?string}> $columns 查询字段列表
      * @param bool $distinct 是否去重
@@ -103,12 +109,13 @@ final class StatementDefinition implements StatementDefinitionInterface {
      * @param array<array{0:Field,1:string}> $order 排序字段列表
      * @param int|null $limit 查询数量限制
      * @param int|null $offset 查询偏移量
-     * @param string|null $lock 行锁类型
+     * @param LockType|string|null $lock 行锁类型
      * @param array<string,mixed>|array<array<string,mixed>> $rows 插入的数据行列表(单行或列表)
      * @param array<string,mixed> $sets 更新的数据列
+     * @throws QueryException 行锁类型非法
      */
     public function __construct(
-        int $type,
+        StatementType|int $type,
         ?Table $table=null,
         array $columns=array(),
         bool $distinct=false,
@@ -118,11 +125,11 @@ final class StatementDefinition implements StatementDefinitionInterface {
         array $order=array(),
         ?int $limit=null,
         ?int $offset=null,
-        ?string $lock=null,
+        LockType|string|null $lock=null,
         array $rows=array(),
         array $sets=array()
     ) {
-        $this->type=$type;
+        $this->type=$type instanceof StatementType?$type->value:$type;
         $this->table=$table;
         $this->columns=$columns;
         $this->distinct=$distinct;
@@ -132,7 +139,17 @@ final class StatementDefinition implements StatementDefinitionInterface {
         $this->order=$order;
         $this->limit=$limit;
         $this->offset=$offset;
-        $this->lock=$lock;
+        if($lock instanceof LockType)
+            $this->lock=$lock->value;
+        elseif($lock!==null) {
+            $normalized=strtolower($lock);
+            if(LockType::tryFrom($normalized)===null)
+                throw new QueryException('Invalid lock type.',100515,array(
+                    'type'=>$lock
+                ));
+            $this->lock=$normalized;
+        } else
+            $this->lock=null;
         $this->rows=$rows;
         $this->sets=$sets;
     }

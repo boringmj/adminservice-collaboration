@@ -8,6 +8,8 @@ use base\Database\Sql\Definition\Join;
 use base\Database\Sql\Definition\Literal;
 use base\Database\Sql\Definition\Table;
 use base\Database\Sql\Definition\Where;
+use base\Database\Type\JoinType;
+use base\Database\Type\LockType;
 use base\Database\Type\Operator;
 use base\Database\Type\OrderDirection;
 use base\Database\Type\StatementType;
@@ -35,26 +37,16 @@ class Query implements QueryInterface {
 
     /**
      * 关联条件允许的操作符
-     * @var array
+     * @var list<string>
      */
-    private const JOIN_OPERATORS=array(
-        Operator::EQ,
-        Operator::NEQ,
-        Operator::NEQ_ANSI,
-        Operator::GT,
-        Operator::LT,
-        Operator::GTE,
-        Operator::LTE,
-        Operator::LIKE,
-        Operator::NOT_LIKE,
-    );
+    private const JOIN_OPERATORS=Join::OPERATORS;
 
     /**
      * 语句类型
      * @see \base\Database\Type\StatementType
-     * @var int
+     * @var StatementType|int
      */
-    private int $type=StatementType::SELECT;
+    private StatementType|int $type=StatementType::SELECT;
 
     /**
      * 主表
@@ -204,10 +196,10 @@ class Query implements QueryInterface {
      * 设置语句类型
      *
      * @access public
-     * @param int $type 语句类型
+     * @param StatementType|int $type 语句类型(枚举或原有整数)
      * @return static
      */
-    public function type(int $type): static {
+    public function type(StatementType|int $type): static {
         $this->type=$type;
         return $this;
     }
@@ -300,17 +292,17 @@ class Query implements QueryInterface {
      * @access public
      * @param string|Field $field 字段
      * @param mixed $value 操作数
-     * @param string $operator 操作符(不区分大小写)
+     * @param Operator|string $operator 操作符(枚举或字符串, 不区分大小写)
      * @return static
      */
-    public function where(string|Field $field,mixed $value=null,string $operator=Operator::EQ): static {
-        // 操作符统一转大写(支持字面量 'like' 与常量 Operator::LIKE 混用)
-        $operator=strtoupper($operator);
+    public function where(string|Field $field,mixed $value=null,Operator|string $operator=Operator::EQ): static {
+        // 操作符统一转大写(支持字面量 'like' 与枚举 Operator::LIKE 混用)
+        $operator=$operator instanceof Operator?$operator->value:strtoupper($operator);
         // null 值与比较操作符: 自动转为 IS NULL / IS NOT NULL, 避免生成永不匹配的 "= ?"
         if($value===null) {
-            if($operator===Operator::EQ||$operator===Operator::EQ_ALT)
+            if($operator===Operator::EQ->value||$operator===Operator::EQ_ALT->value)
                 return $this->whereNull($field);
-            if($operator===Operator::NEQ||$operator===Operator::NEQ_ANSI)
+            if($operator===Operator::NEQ->value||$operator===Operator::NEQ_ANSI->value)
                 return $this->whereNull($field,true);
         }
         return $this->addWhere(Where::leaf($this->resolveField($field),$operator,$value));
@@ -426,12 +418,12 @@ class Query implements QueryInterface {
      *   左右字段均可为字符串或 Field
      *
      * @access public
-     * @param string $type 关联类型(inner/left/right/full)
+     * @param JoinType|string $type 关联类型(枚举或 inner/left/right/full)
      * @param string|Table $table 关联表("orders" 或 "orders o")
-     * @param array<array{0:string,1:string,2:mixed}> $on 关联条件列表
+     * @param array<array{0:string|Field,1:Operator|string,2:mixed}> $on 关联条件列表
      * @return static
      */
-    public function join(string $type,string|Table $table,array $on): static {
+    public function join(JoinType|string $type,string|Table $table,array $on): static {
         $join_table=$this->parseTable($table);
         $conditions=array();
         foreach($on as $value) {
@@ -457,7 +449,7 @@ class Query implements QueryInterface {
                 throw new QueryException('Invalid join condition right side.',100512,array(
                     'condition'=>$value
                 ));
-            $operator=strtoupper($operator);
+            $operator=$operator instanceof Operator?$operator->value:strtoupper($operator);
             if(!in_array($operator,self::JOIN_OPERATORS,true))
                 throw new QueryException('Unsupported join operator.',100512,array(
                     'condition'=>$value,
@@ -481,12 +473,12 @@ class Query implements QueryInterface {
      *
      * @access public
      * @param string|Field $field 字段
-     * @param string $direction 排序方向(asc/desc)
+     * @param OrderDirection|string $direction 排序方向(枚举或 asc/desc)
      * @return static
      */
-    public function order(string|Field $field,string $direction=OrderDirection::ASC): static {
-        $direction=strtoupper($direction);
-        if(!in_array($direction,array(OrderDirection::ASC,OrderDirection::DESC),true))
+    public function order(string|Field $field,OrderDirection|string $direction=OrderDirection::ASC): static {
+        $direction=$direction instanceof OrderDirection?$direction->value:strtoupper($direction);
+        if(OrderDirection::tryFrom($direction)===null)
             throw new QueryException('Invalid order direction.',100513,array(
                 'direction'=>$direction
             ));
@@ -499,10 +491,10 @@ class Query implements QueryInterface {
      *
      * @access public
      * @param string|Field $field 字段
-     * @param string $direction 排序方向
+     * @param OrderDirection|string $direction 排序方向
      * @return static
      */
-    public function orderBy(string|Field $field,string $direction=OrderDirection::ASC): static {
+    public function orderBy(string|Field $field,OrderDirection|string $direction=OrderDirection::ASC): static {
         return $this->order($field,$direction);
     }
 
@@ -569,12 +561,12 @@ class Query implements QueryInterface {
      * 设置行锁
      *
      * @access public
-     * @param string $type 锁类型(shared/update, 不区分大小写)
+     * @param LockType|string $type 锁类型(枚举或 shared/update, 不区分大小写)
      * @return static
      */
-    public function lock(string $type='update'): static {
-        $type=strtolower($type);
-        if(!in_array($type,array('shared','update'),true))
+    public function lock(LockType|string $type=LockType::Update): static {
+        $type=$type instanceof LockType?$type->value:strtolower($type);
+        if(LockType::tryFrom($type)===null)
             throw new QueryException('Invalid lock type.',100515,array(
                 'type'=>$type
             ));
@@ -613,7 +605,7 @@ class Query implements QueryInterface {
      * @return int
      */
     public function getType(): int {
-        return $this->type;
+        return $this->type instanceof StatementType?$this->type->value:$this->type;
     }
 
     /**

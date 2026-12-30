@@ -22,24 +22,24 @@ final class Where {
 
     /**
      * 允许的操作符
-     * @var array
+     * @var list<string>
      */
     public const OPERATORS=array(
-        Operator::EQ,
-        Operator::NEQ,
-        Operator::NEQ_ANSI,
-        Operator::GT,
-        Operator::LT,
-        Operator::GTE,
-        Operator::LTE,
-        Operator::LIKE,
-        Operator::NOT_LIKE,
-        Operator::IN,
-        Operator::NOT_IN,
-        Operator::BETWEEN,
-        Operator::NOT_BETWEEN,
-        Operator::IS_NULL,
-        Operator::IS_NOT_NULL,
+        Operator::EQ->value,
+        Operator::NEQ->value,
+        Operator::NEQ_ANSI->value,
+        Operator::GT->value,
+        Operator::LT->value,
+        Operator::GTE->value,
+        Operator::LTE->value,
+        Operator::LIKE->value,
+        Operator::NOT_LIKE->value,
+        Operator::IN->value,
+        Operator::NOT_IN->value,
+        Operator::BETWEEN->value,
+        Operator::NOT_BETWEEN->value,
+        Operator::IS_NULL->value,
+        Operator::IS_NOT_NULL->value,
     );
 
     /**
@@ -91,32 +91,37 @@ final class Where {
      *
      * @access public
      * @param Field $field 字段引用
-     * @param string $operator 操作符(不区分大小写)
+     * @param Operator|string $operator 操作符(枚举或字符串, 不区分大小写)
      * @param mixed $value 操作数
      * @return static
      */
-    public static function leaf(Field $field,string $operator,mixed $value): static {
-        $operator=strtoupper($operator);
+    public static function leaf(Field $field,Operator|string $operator,mixed $value): static {
+        $operator=$operator instanceof Operator?$operator->value:strtoupper($operator);
         // `==` 为 `=` 的兼容别名, 统一按 `=` 处理
-        if($operator===Operator::EQ_ALT)
-            $operator=Operator::EQ;
+        if($operator===Operator::EQ_ALT->value)
+            $operator=Operator::EQ->value;
         if(!in_array($operator,self::OPERATORS,true))
             throw new QueryException('Unsupported where operator.',100508,array(
                 'operator'=>$operator
             ));
         // 按操作符校验操作数类型
-        if(in_array($operator,array(Operator::IN,Operator::NOT_IN),true)&&!is_array($value))
+        if(in_array($operator,array(Operator::IN->value,Operator::NOT_IN->value),true)&&!is_array($value))
             throw new QueryException('IN operator requires an array value.',100509,array(
                 'operator'=>$operator
             ));
-        if(in_array($operator,array(Operator::BETWEEN,Operator::NOT_BETWEEN),true)
+        if(in_array($operator,array(Operator::BETWEEN->value,Operator::NOT_BETWEEN->value),true)
             &&(!is_array($value)||count($value)!==2))
             throw new QueryException('BETWEEN operator requires two values.',100510,array(
                 'operator'=>$operator
             ));
-        if(in_array($operator,array(Operator::IS_NULL,Operator::IS_NOT_NULL),true))
+        if(in_array($operator,array(Operator::IS_NULL->value,Operator::IS_NOT_NULL->value),true))
             $value=null; // 操作数无效, 置空
-        elseif(!in_array($operator,array(Operator::IN,Operator::NOT_IN,Operator::BETWEEN,Operator::NOT_BETWEEN),true)&&is_array($value))
+        elseif(!in_array($operator,array(
+            Operator::IN->value,
+            Operator::NOT_IN->value,
+            Operator::BETWEEN->value,
+            Operator::NOT_BETWEEN->value
+        ),true)&&is_array($value))
             throw new QueryException('Operator does not support array value.',100509,array(
                 'operator'=>$operator
             ));

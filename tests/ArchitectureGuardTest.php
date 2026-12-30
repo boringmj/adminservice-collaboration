@@ -249,6 +249,44 @@ final class ArchitectureGuardTest extends TestCase {
     }
 
     /**
+     * 检查容器把契约解析委托给独立协作者
+     *
+     * @access public
+     * @return void
+     */
+    public function testContainerDelegatesContractResolution(): void {
+        $container=$this->code('core/Container.php');
+        $this->assertStringContainsString('new ContractResolver',$container);
+        foreach(array(
+            'getBoundInstance',
+            'findBoundImplementation',
+            'resolveRequestDtoClass'
+        ) as $method) {
+            $this->assertStringContainsString('$this->contracts->'.$method,$container);
+        }
+        foreach(array(
+            'getBoundInstance',
+            'getBoundIntersection',
+            'isInstanceOfAll',
+            'findBoundIntersection',
+            'resolveRequestDtoClass',
+            'findBoundImplementation'
+        ) as $method) {
+            $this->assertSame(
+                0,
+                preg_match('/\bfunction\s+'.$method.'\s*\(/',$container),
+                'Container 不应直接声明契约解析方法: '.$method
+            );
+        }
+        $resolver=$this->code('core/ContractResolver.php');
+        $this->assertSame(
+            0,
+            preg_match('/\bContainer\b|\$this->(?:parent|factory_container|container)\b/',$resolver),
+            'ContractResolver 不应直接依赖容器状态'
+        );
+    }
+
+    /**
      * 检查 base 不反向依赖实现层
      *
      * @access public

@@ -9,7 +9,6 @@ use base\Attribute\Scene as SceneAttribute;
 use base\ConfigInterface;
 use base\ExecutionFlow;
 use base\Request;
-use base\Dto\RequestDtoInterface;
 use ReflectionException;
 use AdminService\Dto\RequestDtoHydrator;
 use AdminService\Exception;
@@ -21,7 +20,6 @@ use function array_key_last;
 use function array_merge;
 use function array_pop;
 use function array_unique;
-use function array_values;
 use function class_exists;
 use function implode;
 use function in_array;
@@ -30,7 +28,6 @@ use function is_array;
 use function is_int;
 use function is_object;
 use function is_string;
-use function is_subclass_of;
 use function preg_match;
 
 /**
@@ -182,9 +179,15 @@ final class Container implements \base\Container {
     private Autowire $autowire;
 
     /**
+     * 契约解析器(已登记实例 / 交叉类型 / 请求 DTO 类型)
+     * @var ContractResolver
+     */
+    private ContractResolver $contracts;
+
+    /**
      * 构造方法
      *
-     * - 四个内核组件(反射缓存 / 参数解析器 / 类查找器 / 装配器)都是实例对象; 依赖方向为 容器 → 组件(单向)
+     * - 内核组件(反射缓存 / 参数解析器 / 类查找器 / 装配器 / 契约解析器)都是实例对象; 依赖方向为 容器 → 组件(单向)
      * - 组件需要的"类名解析""按类型取实例"能力由容器以回调回填, 避免组件反向依赖容器
      *
      * @access public
@@ -196,19 +199,36 @@ final class Container implements \base\Container {
         $this->arguments=new ArgumentResolver($this->reflections,$this->metadata);
         $this->classes=new ClassFinder($this->reflections);
         $this->autowire=new Autowire($this->reflections,$this->metadata);
+        $this->contracts=new ContractResolver($this->reflections);
+        $this->contracts->setClassResolver(function(string $class): string {
+            return $this->resolve($class);
+        });
+        $this->contracts->setInstanceFinder(function(string $name): ?object {
+            return $this->findInstance($name);
+        });
+        $this->contracts->setMatchingInstanceFinder(function(callable $predicate): ?object {
+            return $this->findFirstInstance($predicate);
+        });
+        $this->contracts->setFactoryBuilder(function(string $name,?string $key): ?object {
+            if(!isset($this->factory_container[$name]))
+                return null;
+            $key??=ExecutionFlow::key();
+            $stack=&$this->currentBuildStack($key);
+            return $this->makeInternal($name,false,$stack,$key);
+        });
         // 装配器: 类名解析 + 按类名装配实例 + 参数解析(初始化方法注入) + 代理创建(注入容器)
         $this->autowire->setArgumentResolver($this->arguments);
         // 参数解析器: 配置项取值(接到"容器里登记的配置实例"; 组件因此既不依赖配置实现, 也不依赖配置门面)
-        // - 只认**已登记**的实例(不构建类), 且按契约名与"别名解析后的实现类名"都查一遍(`getBoundInstance()`):
+        // - 只认**已登记**的实例(不构建类), 且按契约名与"别名解析后的实现类名"都查一遍(`ContractResolver::getBoundInstance()`):
         //   实例是按实现类名登记的, 直接查契约名会漏(那会让 `#[Config]` 静默退回默认值)
         // - 别名只是"契约名 → 实现类名"的快捷方式, 不是唯一入口: 别名缺失时再找可实例化实现类,
         //   并取它**已登记**的实例。这样 `app.alias` 漏配不会让 `#[Config]` 悄悄变成默认值。
         // - 仍查不到时回落默认值(而不是抛): 引导期就会走到这里, 抛异常会把真正的错误盖掉;
         //   裸容器(没有任何配置实例)保持"给默认值"的既有语义。
         $this->arguments->setValueResolver(function(string $key,mixed $default=null): mixed {
-            $config=$this->getBoundInstance(array(ConfigInterface::class));
+            $config=$this->contracts->getBoundInstance(array(ConfigInterface::class));
             if($config===null)
-                $config=$this->findBoundImplementation(ConfigInterface::class);
+                $config=$this->contracts->findBoundImplementation(ConfigInterface::class);
             if($config===null) {
                 $real_class=$this->classes->getFirstInstantiableClass(array(ConfigInterface::class));
                 if($real_class!==null)
@@ -231,7 +251,7 @@ final class Container implements \base\Container {
         // 分支失败(装配异常 / 循环依赖 / 类不可用 / 反射 / 参数不足)时尝试下一分支;
         // 全部分支失败时原样抛出首个失败原因(保持 CircularDependencyException 的异常类型)
         $this->autowire->setTypeResolver(function(array $types,array &$flags): ?object {
-            $bound=$this->getBoundInstance($types);
+            $bound=$this->contracts->getBoundInstance($types);
             if($bound!==null)
                 return $bound;
             $first_failure=null;
@@ -259,7 +279,7 @@ final class Container implements \base\Container {
         // 参数解析器: 按类型解析出实例(先看容器里已有的实例, 再逐分支尝试可实例化的类交给容器装配)
         // 构造参数与初始化方法参数沿用当前执行流的构建栈
         $this->arguments->setInstanceResolver(function(array $types,?ReflectionParameter $param=null): ?object {
-            $bound=$this->getBoundInstance($types);
+            $bound=$this->contracts->getBoundInstance($types);
             if($bound!==null)
                 return $bound;
             $first_failure=null;
@@ -306,17 +326,17 @@ final class Container implements \base\Container {
             foreach($types as $type) {
                 if($type===''||$type==='NULL'||$type==='mixed')
                     continue;
-                $dto_class=$this->resolveRequestDtoClass((string)$type,$dto_interface_type);
+                $dto_class=$this->contracts->resolveRequestDtoClass((string)$type,$dto_interface_type);
                 if($dto_class===null)
                     continue;
                 if($param!==null&&NonSharedResolver::forParameter($param))
                     throw new Exception(
                         'Parameter "'.$param->getName().'" annotated with NonShared cannot use request DTO injection.'
                     );
-                $request=$this->getBoundInstance(array(Request::class));
+                $request=$this->contracts->getBoundInstance(array(Request::class));
                 if(!$request instanceof Request)
                     throw new Exception('Request DTO "'.$dto_class.'" requires an active request.');
-                $config=$this->getBoundInstance(array(ConfigInterface::class));
+                $config=$this->contracts->getBoundInstance(array(ConfigInterface::class));
                 $raw_depth=$config instanceof ConfigInterface
                     ?$config->get('request.default.dto.max_depth',8)
                     :8;
@@ -397,156 +417,6 @@ final class Container implements \base\Container {
     }
 
     /**
-     * 按类型列表取"容器里已登记的实例"
-     *
-     * - 类型名与"解析别名/绑定后的真实类名"都查一遍
-     * - 与 `get()` 的规则一致: 已登记的实例优先, 找不到才走类查找与装配
-     *
-     * @access private
-     * @param array<string> $types 类型列表
-     * @return object|null
-     */
-    private function getBoundInstance(array $types,?string $key=null): ?object {
-        foreach($types as $type) {
-            if($type===''||$type==='NULL'||$type==='mixed')
-                continue;
-            if(TypeExpression::isIntersection($type)) {
-                $bound=$this->getBoundIntersection($type,$key);
-                if($bound!==null)
-                    return $bound;
-                continue;
-            }
-            $bound=$this->findInstance($type);
-            if($bound!==null)
-                return $bound;
-            $real=$this->resolve($type);
-            $bound=$this->findInstance($real);
-            if($bound!==null)
-                return $bound;
-            // 闭包工厂绑定优先于自动实现类查找; 已登记实例仍优先
-            if(isset($this->factory_container[$real])) {
-                $key??=ExecutionFlow::key();
-                $stack=&$this->currentBuildStack($key);
-                return $this->makeInternal($real,false,$stack,$key);
-            }
-            if(interface_exists($real)||(class_exists($real)&&$this->reflections->getClass($real)->isAbstract())) {
-                $implementation=$this->findBoundImplementation($real);
-                if($implementation!==null)
-                    return $implementation;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * 按交叉分支取已登记实例或绑定提供的对象
-     *
-     * - 已登记实例与工厂结果只需满足声明的全部成员; 绑定解析后的名字仅用于定位绑定
-     *
-     * @access private
-     * @param string $type 交叉分支
-     * @param string|null $key 执行流标识
-     * @return object|null
-     */
-    private function getBoundIntersection(string $type,?string $key=null): ?object {
-        $declared=array_values(array_unique(TypeExpression::members($type)));
-        $lookup=array();
-        foreach($declared as $member) {
-            $resolved=$this->resolve($member);
-            if(!class_exists($resolved)&&!interface_exists($resolved))
-                return null;
-            $lookup[]=$member;
-            $lookup[]=$resolved;
-        }
-        $lookup=array_values(array_unique($lookup));
-        foreach($lookup as $name) {
-            $bound=$this->findInstance($name);
-            if($bound!==null&&$this->isInstanceOfAll($bound,$declared))
-                return $bound;
-        }
-        $bound=$this->findBoundIntersection($declared);
-        if($bound!==null)
-            return $bound;
-        foreach($lookup as $name) {
-            if(!isset($this->factory_container[$name]))
-                continue;
-            $key??=ExecutionFlow::key();
-            $stack=&$this->currentBuildStack($key);
-            $object=$this->makeInternal($name,false,$stack,$key);
-            if($this->isInstanceOfAll($object,$declared))
-                return $object;
-        }
-        return null;
-    }
-
-    /**
-     * 判断对象是否满足全部类型约束
-     *
-     * @access private
-     * @param object $object 对象
-     * @param array<string> $names 类型名列表
-     * @return bool
-     */
-    private function isInstanceOfAll(object $object,array $names): bool {
-        foreach($names as $name) {
-            if(!$object instanceof $name)
-                return false;
-        }
-        return true;
-    }
-
-    /**
-     * 查找容器中满足全部类型约束的已登记实例
-     *
-     * @access private
-     * @param array<string> $names 类型名列表
-     * @return object|null
-     */
-    private function findBoundIntersection(array $names): ?object {
-        foreach($this->container as $object) {
-            if($this->isInstanceOfAll($object,$names))
-                return $object;
-        }
-        if($this->parent!==null)
-            return $this->parent->findBoundIntersection($names);
-        return null;
-    }
-
-    /**
-     * 解析类型分支中的请求 DTO 类
-     *
-     * - 交叉分支要求该类同时满足分支全部成员
-     * - 分支包含请求 DTO 接口但无法定位具体类时记录首个接口分支, 由调用方在所有分支尝试完后拒绝
-     *
-     * @access private
-     * @param string $type 类型分支
-     * @param string|null $dto_interface_type 首个仅含请求 DTO 接口的分支
-     * @return class-string|null 请求 DTO 类名
-     */
-    private function resolveRequestDtoClass(string $type,?string &$dto_interface_type=null): ?string {
-        $candidates=array();
-        $dto_interface=null;
-        foreach(TypeExpression::members($type) as $member) {
-            if($member===''||$member==='NULL'||$member==='mixed')
-                continue;
-            if(interface_exists($member)) {
-                if($member===RequestDtoInterface::class||is_subclass_of($member,RequestDtoInterface::class))
-                    $dto_interface=$member;
-                continue;
-            }
-            if(class_exists($member)&&is_subclass_of($member,RequestDtoInterface::class))
-                $candidates[]=$member;
-        }
-        foreach($candidates as $candidate) {
-            if(TypeExpression::matchesClass($candidate,array($type)))
-                return $candidate;
-        }
-        if($dto_interface!==null&&$dto_interface_type===null)
-            $dto_interface_type=$type;
-        return null;
-    }
-
-    /**
      * 刷新抽象类或接口名上的实例登记
      *
      * - 仅 `fresh()` 且原抽象名已有登记时使用
@@ -592,26 +462,6 @@ final class Container implements \base\Container {
     }
 
     /**
-     * 查找容器里已登记的、实现指定接口的实例
-     *
-     * - 用于"契约没有别名、但实现类实例已登记"的多实现场景
-     * - 先查自身, 再查父容器; 实例登记顺序决定多份实现时的优先级
-     *
-     * @access private
-     * @param string $interface 接口名
-     * @return object|null
-     */
-    private function findBoundImplementation(string $interface): ?object {
-        foreach($this->container as $object) {
-            if($object instanceof $interface)
-                return $object;
-        }
-        if($this->parent!==null)
-            return $this->parent->findBoundImplementation($interface);
-        return null;
-    }
-
-    /**
      * 按名称取"已登记的实例"(先自身, 再父容器)
      *
      * - 请求级容器因此能看到应用级登记的对象(如配置、日志、数据库);`instance()` 只写自身
@@ -631,6 +481,23 @@ final class Container implements \base\Container {
             if($instance!==null)
                 return $instance;
         }
+        return null;
+    }
+
+    /**
+     * 查找首个满足条件的已登记实例(先自身, 再父容器)
+     *
+     * @access private
+     * @param callable(object):bool $predicate 判定回调
+     * @return object|null
+     */
+    private function findFirstInstance(callable $predicate): ?object {
+        foreach($this->container as $object) {
+            if($predicate($object))
+                return $object;
+        }
+        if($this->parent!==null)
+            return $this->parent->findFirstInstance($predicate);
         return null;
     }
 

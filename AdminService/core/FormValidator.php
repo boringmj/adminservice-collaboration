@@ -373,7 +373,8 @@ class FormValidator extends SceneValidator {
     }
 
     protected function validateInteger(string $field,mixed $value,mixed $_): bool {
-        if(filter_var($value,FILTER_VALIDATE_INT)===false) {
+        // 布尔值不是整数; 与 numeric 规则保持一致
+        if(is_bool($value)||filter_var($value,FILTER_VALIDATE_INT)===false) {
             return $this->addError($field,'integer');
         }
         return true;

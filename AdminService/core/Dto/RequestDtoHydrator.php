@@ -30,6 +30,7 @@ use function array_map;
 use function array_unique;
 use function array_values;
 use function class_exists;
+use function count;
 use function enum_exists;
 use function get_debug_type;
 use function implode;
@@ -328,26 +329,31 @@ final class RequestDtoHydrator {
                 return array('ok'=>false,'errors'=>$e->errors());
             }
         }
-        $enum_type=null;
+        $enum_types=array();
         foreach($types as $type) {
             if($type===''||$type==='NULL'||$type==='mixed'||$type==='object')
                 continue;
-            if(enum_exists($type)) {
-                $enum_type=$type;
-                break;
-            }
+            if(enum_exists($type))
+                $enum_types[]=$type;
         }
-        // BackedEnum 优先按枚举规则转换, 失败时回落到联合类型中的其余成员
-        if($enum_type!==null) {
-            $result=$this->castEnum($enum_type,$value,$name);
-            if($result['ok'])
-                return $result;
-            $others=array_values(array_filter($types,static function(string $type) use($enum_type): bool {
-                return $type!==$enum_type;
+        // BackedEnum 按声明顺序逐个尝试, 全部失败时回落到联合类型中的其余成员
+        if($enum_types!==array()) {
+            $first_error=null;
+            foreach($enum_types as $enum_type) {
+                $result=$this->castEnum($enum_type,$value,$name);
+                if($result['ok'])
+                    return $result;
+                if($first_error===null)
+                    $first_error=$result;
+            }
+            $others=array_values(array_filter($types,static function(string $type) use($enum_types): bool {
+                return !in_array($type,$enum_types,true);
             }));
             if($others!==array()&&$this->arguments->isValidType($value,$others))
                 return array('ok'=>true,'value'=>$this->arguments->castParam($value,$others));
-            return $result;
+            if(count($enum_types)===1&&$first_error!==null)
+                return $first_error;
+            return array('ok'=>false,'error'=>self::enumMessage($enum_types,$name,$value));
         }
         if(!$this->arguments->isValidType($value,$types))
             return array('ok'=>false,'error'=>self::typeMessage($name,$value,$types));
@@ -501,19 +507,19 @@ final class RequestDtoHydrator {
             if(is_string($value)) {
                 $int=$this->arguments->intFromString($value);
                 if($int===null)
-                    return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$original));
+                    return array('ok'=>false,'error'=>self::enumMessage(array($enum_class),$name,$original));
                 $value=$int;
             } elseif(!is_int($value))
-                return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$original));
+                return array('ok'=>false,'error'=>self::enumMessage(array($enum_class),$name,$original));
         } else {
             if(is_int($value))
                 $value=(string)$value;
             elseif(!is_string($value))
-                return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$original));
+                return array('ok'=>false,'error'=>self::enumMessage(array($enum_class),$name,$original));
         }
         $case=$enum_class::tryFrom($value);
         if($case===null)
-            return array('ok'=>false,'error'=>self::enumMessage($enum_class,$name,$original));
+            return array('ok'=>false,'error'=>self::enumMessage(array($enum_class),$name,$original));
         return array('ok'=>true,'value'=>$case);
     }
 
@@ -838,17 +844,20 @@ final class RequestDtoHydrator {
      * 枚举取值错误消息
      *
      * @access private
-     * @param class-string<BackedEnum> $enum_class 枚举类名
+     * @param array<class-string<BackedEnum>> $enum_classes 枚举类名列表
      * @param string $name 字段名
      * @param mixed $value 请求值
      * @return string
      */
-    private static function enumMessage(string $enum_class,string $name,mixed $value): string {
-        $allowed=implode(', ',array_map(static function(BackedEnum $case): string {
-            return (string)$case->value;
-        },$enum_class::cases()));
-        return '字段 "'.$name.'" 的值无效, '.self::valueText($value).' 不能转换为 '.$enum_class.
-            ' ('.$allowed.')';
+    private static function enumMessage(array $enum_classes,string $name,mixed $value): string {
+        $expected=array();
+        foreach($enum_classes as $enum_class) {
+            $allowed=implode(', ',array_map(static function(BackedEnum $case): string {
+                return (string)$case->value;
+            },$enum_class::cases()));
+            $expected[]=$enum_class.' ('.$allowed.')';
+        }
+        return '字段 "'.$name.'" 的值无效, '.self::valueText($value).' 不能转换为 '.implode(' 或 ',$expected);
     }
 
     /**

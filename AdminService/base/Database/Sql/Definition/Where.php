@@ -5,6 +5,7 @@ namespace base\Database\Sql\Definition;
 use base\Database\Exception\QueryException;
 use base\Database\Type\Operator;
 
+use function array_is_list;
 use function array_values;
 use function count;
 use function in_array;
@@ -110,9 +111,10 @@ final class Where {
                 'operator'=>$operator
             ));
         if(in_array($operator,array(Operator::BETWEEN->value,Operator::NOT_BETWEEN->value),true)
-            &&(!is_array($value)||count($value)!==2))
-            throw new QueryException('BETWEEN operator requires two values.',100510,array(
-                'operator'=>$operator
+            &&(!is_array($value)||count($value)!==2||!array_is_list($value)))
+            throw new QueryException('BETWEEN operator requires an ordered array of two values.',100510,array(
+                'operator'=>$operator,
+                'value'=>$value
             ));
         if(in_array($operator,array(Operator::IS_NULL->value,Operator::IS_NOT_NULL->value),true))
             $value=null; // 操作数无效, 置空

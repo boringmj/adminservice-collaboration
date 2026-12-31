@@ -1185,6 +1185,7 @@ final class RouteItem {
      * - 按占位符出现位置切分路径, 字面量转义后与捕获组交替拼接
      * - 可选参数须构成 `/` 分隔的**末尾**序列, 从右到左嵌套:
      *   如 `/a/{b?}/{c?}` 编译为 `/a(?:/(?P<b>..)(?:/(?P<c>..))?)?`
+     * - 根级可选链保留根斜杠为必选前缀, 根路径省略全部可选参数
      *
      * @access private
      * @return string
@@ -1209,8 +1210,12 @@ final class RouteItem {
         $pattern='';
         foreach($head as $token)
             $pattern.=$this->renderToken($token);
-        $pattern.=$this->quoteLiteral(substr($last['value'],0,-1));
-        return $this->finalizePattern($pattern.$this->renderOptionalTail(array_slice($tokens,$first)));
+        $root=$last['value']==='/';
+        if($root)
+            $pattern.='/';
+        else
+            $pattern.=$this->quoteLiteral(substr($last['value'],0,-1));
+        return $this->finalizePattern($pattern.$this->renderOptionalTail(array_slice($tokens,$first),$root));
     }
 
     /**
@@ -1298,13 +1303,15 @@ final class RouteItem {
      * 渲染可选参数尾部(从右到左嵌套)
      *
      * - 尾部须为 `/` 分隔的可选参数序列, 形如 `/{b?}/{c?}`
+     * - 根级序列首组占根斜杠后的位置; 进入首组前要求有剩余字符, 避免 `.*` 在根路径捕获空串
      *
      * @access private
      * @param array<array<string,mixed>> $tokens 以首个可选参数起始的令牌序列
+     * @param bool $root 是否为根级可选序列
      * @return string
      * @throws Exception 可选参数序列格式非法
      */
-    private function renderOptionalTail(array $tokens): string {
+    private function renderOptionalTail(array $tokens,bool $root=false): string {
         $count=count($tokens);
         $groups=array();
         for($i=0;$i<$count;$i+=2) {
@@ -1318,8 +1325,12 @@ final class RouteItem {
             $groups[]=$this->renderParam($token);
         }
         $pattern='';
-        foreach(array_reverse($groups) as $group)
-            $pattern='(?:/'.$group.$pattern.')?';
+        for($index=count($groups)-1;$index>=0;$index--) {
+            $first=$index===0;
+            $prefix=$root&&$first?'':'/';
+            $guard=$root&&$first?'(?=.)':'';
+            $pattern='(?:'.$prefix.$guard.$groups[$index].$pattern.')?';
+        }
         return $pattern;
     }
 

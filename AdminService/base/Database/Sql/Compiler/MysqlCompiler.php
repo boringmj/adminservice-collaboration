@@ -16,6 +16,7 @@ use base\Database\Type\LockType;
 use base\Database\Type\Operator;
 use base\Database\Type\StatementType;
 
+use function array_is_list;
 use function array_keys;
 use function count;
 use function get_debug_type;
@@ -52,26 +53,30 @@ final class MysqlCompiler implements SqlCompilerInterface {
             ));
         $inline=$context->hasFeature(CompileFeature::INLINE_PARAM);
         $writer=new SqlWriter($context->getDialect(),$inline);
-        // 构建逻辑表名→实际表名映射, 供限定字段编译重写
-        $writer->setTableMap($this->buildTableMap($context,$definition));
+        // 构建逻辑表名→实际 SQL 表名与标识符类型映射, 供限定字段编译重写
+        $tableMap=$this->buildTableMap($context,$definition);
+        $writerTableMap=array();
+        foreach($tableMap as $logical=>$entry)
+            $writerTableMap[$logical]=$entry['name'];
+        $writer->setTableMap($writerTableMap);
         switch(StatementType::tryFrom($definition->getType())) {
             case StatementType::SELECT:
-                $this->compileSelect($definition,$context,$writer,false);
+                $this->compileSelect($definition,$context,$writer,false,$tableMap);
                 break;
             case StatementType::FIND:
-                $this->compileSelect($definition,$context,$writer,true);
+                $this->compileSelect($definition,$context,$writer,true,$tableMap);
                 break;
             case StatementType::COUNT:
-                $this->compileCount($definition,$context,$writer);
+                $this->compileCount($definition,$context,$writer,$tableMap);
                 break;
             case StatementType::INSERT:
                 $this->compileInsert($definition,$context,$writer);
                 break;
             case StatementType::UPDATE:
-                $this->compileUpdate($definition,$context,$writer);
+                $this->compileUpdate($definition,$context,$writer,$tableMap);
                 break;
             case StatementType::DELETE:
-                $this->compileDelete($definition,$context,$writer);
+                $this->compileDelete($definition,$context,$writer,$tableMap);
                 break;
             default:
                 throw new CompilerException('Unsupported statement type.',100501,array(
@@ -89,6 +94,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param CompilerContextInterface $context 编译器上下文
      * @param SqlWriter $writer SQL 写入器
      * @param bool $find 是否为单条查询
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      * @throws QueryException
      */
@@ -96,18 +102,19 @@ final class MysqlCompiler implements SqlCompilerInterface {
         StatementDefinition $definition,
         CompilerContextInterface $context,
         SqlWriter $writer,
-        bool $find
+        bool $find,
+        array $tableMap
     ): void {
         $this->requireTable($definition);
         $writer->append('SELECT ');
         if($definition->isDistinct())
             $writer->append('DISTINCT ');
-        $this->writeColumns($writer,$context,$definition);
+        $this->writeColumns($writer,$context,$definition,$tableMap);
         $writer->append(' FROM '.$this->tableSql($context,$definition->getTable()));
-        $this->writeJoins($writer,$context,$definition->getJoins());
-        $this->writeWhere($writer,$context,$definition->getWhere());
-        $this->writeGroup($writer,$context,$definition->getGroup());
-        $this->writeOrder($writer,$context,$definition->getOrder());
+        $this->writeJoins($writer,$context,$definition->getJoins(),$tableMap);
+        $this->writeWhere($writer,$context,$definition->getWhere(),$tableMap);
+        $this->writeGroup($writer,$context,$definition->getGroup(),$tableMap);
+        $this->writeOrder($writer,$context,$definition->getOrder(),$tableMap);
         $limit=$definition->getLimit();
         $offset=$definition->getOffset();
         // 单条查询且未指定数量限制时强制 LIMIT 1
@@ -124,13 +131,15 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param StatementDefinition $definition 语句定义
      * @param CompilerContextInterface $context 编译器上下文
      * @param SqlWriter $writer SQL 写入器
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      * @throws QueryException
      */
     private function compileCount(
         StatementDefinition $definition,
         CompilerContextInterface $context,
-        SqlWriter $writer
+        SqlWriter $writer,
+        array $tableMap
     ): void {
         $this->requireTable($definition);
         $columns=$definition->getColumns();
@@ -140,7 +149,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
                 throw new QueryException('COUNT(DISTINCT) requires at least one column.',100504);
             $distinct_fields=array();
             foreach($columns as $column)
-                $distinct_fields[]=$this->fieldSql($writer,$context,$column[0]);
+                $distinct_fields[]=$this->fieldSql($context,$column[0],$tableMap);
             $writer->append('SELECT COUNT(DISTINCT '.implode(', ',$distinct_fields).') AS '
                 .$this->identifierSql($context,'__count','alias'));
         } else {
@@ -149,11 +158,11 @@ final class MysqlCompiler implements SqlCompilerInterface {
         }
         // 分组时附带分组字段
         foreach($definition->getGroup() as $field)
-            $writer->append(', '.$this->fieldSql($writer,$context,$field));
+            $writer->append(', '.$this->fieldSql($context,$field,$tableMap));
         $writer->append(' FROM '.$this->tableSql($context,$definition->getTable()));
-        $this->writeJoins($writer,$context,$definition->getJoins());
-        $this->writeWhere($writer,$context,$definition->getWhere());
-        $this->writeGroup($writer,$context,$definition->getGroup());
+        $this->writeJoins($writer,$context,$definition->getJoins(),$tableMap);
+        $this->writeWhere($writer,$context,$definition->getWhere(),$tableMap);
+        $this->writeGroup($writer,$context,$definition->getGroup(),$tableMap);
         $this->writeLock($writer,$definition->getLock());
     }
 
@@ -220,13 +229,15 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param StatementDefinition $definition 语句定义
      * @param CompilerContextInterface $context 编译器上下文
      * @param SqlWriter $writer SQL 写入器
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      * @throws QueryException
      */
     private function compileUpdate(
         StatementDefinition $definition,
         CompilerContextInterface $context,
-        SqlWriter $writer
+        SqlWriter $writer,
+        array $tableMap
     ): void {
         $this->requireTable($definition);
         $this->requireNoLock($definition);
@@ -241,7 +252,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
             $set_sqls[]=$this->identifierSql($context,$column,'column').' = '.$writer->param($value);
         }
         $writer->append(implode(', ',$set_sqls));
-        $this->writeWhere($writer,$context,$definition->getWhere());
+        $this->writeWhere($writer,$context,$definition->getWhere(),$tableMap);
     }
 
     /**
@@ -251,20 +262,22 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param StatementDefinition $definition 语句定义
      * @param CompilerContextInterface $context 编译器上下文
      * @param SqlWriter $writer SQL 写入器
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      * @throws QueryException
      */
     private function compileDelete(
         StatementDefinition $definition,
         CompilerContextInterface $context,
-        SqlWriter $writer
+        SqlWriter $writer,
+        array $tableMap
     ): void {
         $this->requireTable($definition);
         $this->requireNoLock($definition);
         $this->requireNoUnsupportedWriteClause($definition);
         $this->requireWhere($definition,'Delete must have where condition.');
         $writer->append('DELETE FROM '.$this->tableSql($context,$definition->getTable()));
-        $this->writeWhere($writer,$context,$definition->getWhere());
+        $this->writeWhere($writer,$context,$definition->getWhere(),$tableMap);
     }
 
     /**
@@ -274,12 +287,14 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param StatementDefinition $definition 语句定义
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      */
     private function writeColumns(
         SqlWriter $writer,
         CompilerContextInterface $context,
-        StatementDefinition $definition
+        StatementDefinition $definition,
+        array $tableMap
     ): void {
         $columns=$definition->getColumns();
         if(empty($columns)) {
@@ -288,7 +303,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
         }
         $parts=array();
         foreach($columns as $column) {
-            $sql=$this->fieldSql($writer,$context,$column[0]);
+            $sql=$this->fieldSql($context,$column[0],$tableMap);
             if($column[1]!==null)
                 $sql.=' AS '.$this->identifierSql($context,$column[1],'alias');
             $parts[]=$sql;
@@ -303,12 +318,14 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param array<Join> $joins 关联查询列表
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      */
     private function writeJoins(
         SqlWriter $writer,
         CompilerContextInterface $context,
-        array $joins
+        array $joins,
+        array $tableMap
     ): void {
         foreach($joins as $join) {
             // MySQL 不支持 FULL JOIN, 在编译期报错
@@ -321,11 +338,11 @@ final class MysqlCompiler implements SqlCompilerInterface {
             $conditions=$join->getConditions();
             $count=count($conditions);
             foreach($conditions as $i=>$condition) {
-                $writer->append($this->fieldSql($writer,$context,$condition[0]));
+                $writer->append($this->fieldSql($context,$condition[0],$tableMap));
                 $writer->append(' '.strtoupper($condition[1]).' ');
                 // 右值为字段引用则写标识符, Literal/标量则作为参数绑定
                 if($condition[2] instanceof Field)
-                    $writer->append($this->fieldSql($writer,$context,$condition[2]));
+                    $writer->append($this->fieldSql($context,$condition[2],$tableMap));
                 else if($condition[2] instanceof Literal)
                     $writer->append($writer->param($condition[2]->getValue()));
                 else
@@ -343,22 +360,24 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param Where|null $where 条件根节点
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      * @throws QueryException
      */
     private function writeWhere(
         SqlWriter $writer,
         CompilerContextInterface $context,
-        ?Where $where
+        ?Where $where,
+        array $tableMap
     ): void {
         if($where===null||$this->isWhereEmpty($where))
             return;
         $writer->append(' WHERE ');
         // 根节点不包裹括号, 仅嵌套分组需要括号
         if($where->isGroup())
-            $this->writeWhereGroupContent($writer,$context,$where);
+            $this->writeWhereGroupContent($writer,$context,$where,$tableMap);
         else
-            $this->writeWhereLeaf($writer,$context,$where);
+            $this->writeWhereLeaf($writer,$context,$where,$tableMap);
     }
 
     /**
@@ -368,21 +387,23 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param Where $where 条件节点
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      * @throws QueryException
      */
     private function writeWhereNode(
         SqlWriter $writer,
         CompilerContextInterface $context,
-        Where $where
+        Where $where,
+        array $tableMap
     ): void {
         if($where->isGroup()) {
             $writer->append('(');
-            $this->writeWhereGroupContent($writer,$context,$where);
+            $this->writeWhereGroupContent($writer,$context,$where,$tableMap);
             $writer->append(')');
             return;
         }
-        $this->writeWhereLeaf($writer,$context,$where);
+        $this->writeWhereLeaf($writer,$context,$where,$tableMap);
     }
 
     /**
@@ -392,13 +413,15 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param Where $where 分组条件
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      * @throws QueryException
      */
     private function writeWhereGroupContent(
         SqlWriter $writer,
         CompilerContextInterface $context,
-        Where $where
+        Where $where,
+        array $tableMap
     ): void {
         // 过滤空分组
         $filtered=array();
@@ -414,7 +437,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
             if(!$first)
                 $writer->append(' '.$where->getConnector().' ');
             $first=false;
-            $this->writeWhereNode($writer,$context,$condition);
+            $this->writeWhereNode($writer,$context,$condition,$tableMap);
         }
     }
 
@@ -425,15 +448,17 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param Where $where 叶子条件
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      * @throws QueryException
      */
     private function writeWhereLeaf(
         SqlWriter $writer,
         CompilerContextInterface $context,
-        Where $where
+        Where $where,
+        array $tableMap
     ): void {
-        $writer->append($this->fieldSql($writer,$context,$where->getField()));
+        $writer->append($this->fieldSql($context,$where->getField(),$tableMap));
         $operator=$where->getOperator();
         $resolved=$operator===null?null:Operator::tryFrom($operator);
         switch($resolved) {
@@ -455,8 +480,11 @@ final class MysqlCompiler implements SqlCompilerInterface {
             case Operator::BETWEEN:
             case Operator::NOT_BETWEEN:
                 $values=$where->getValue();
-                if(!is_array($values)||count($values)!==2)
-                    throw new QueryException('BETWEEN requires two values.',100510);
+                if(!is_array($values)||count($values)!==2||!array_is_list($values))
+                    throw new QueryException('BETWEEN requires an ordered array of two values.',100510,array(
+                        'operator'=>$operator,
+                        'value'=>$values
+                    ));
                 $writer->append(' '.$operator.' '
                     .$writer->param($values[0])
                     .' AND '.$writer->param($values[1]));
@@ -474,18 +502,20 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param array<Field> $group 分组字段列表
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      */
     private function writeGroup(
         SqlWriter $writer,
         CompilerContextInterface $context,
-        array $group
+        array $group,
+        array $tableMap
     ): void {
         if(empty($group))
             return;
         $parts=array();
         foreach($group as $field)
-            $parts[]=$this->fieldSql($writer,$context,$field);
+            $parts[]=$this->fieldSql($context,$field,$tableMap);
         $writer->append(' GROUP BY '.implode(', ',$parts));
     }
 
@@ -496,18 +526,20 @@ final class MysqlCompiler implements SqlCompilerInterface {
      * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param array<array{0:Field,1:string}> $order 排序字段列表
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return void
      */
     private function writeOrder(
         SqlWriter $writer,
         CompilerContextInterface $context,
-        array $order
+        array $order,
+        array $tableMap
     ): void {
         if(empty($order))
             return;
         $parts=array();
         foreach($order as $item)
-            $parts[]=$this->fieldSql($writer,$context,$item[0]).' '.$item[1];
+            $parts[]=$this->fieldSql($context,$item[0],$tableMap).' '.$item[1];
         $writer->append(' ORDER BY '.implode(', ',$parts));
     }
 
@@ -529,22 +561,29 @@ final class MysqlCompiler implements SqlCompilerInterface {
     /**
      * 编译字段引用为 SQL
      *
-     * - 限定字段(table.col)的表段按语句中的实际表重写: 有别名用别名, 无别名用前缀后的表名;
-     *   查不到映射(子查询/外部引用)则原样保留
+     * - 限定字段(table.col)的表段按语句中的实际表与标识符类型重写: 有别名用别名规则,
+     *   无别名用表名规则; 查不到映射(子查询/外部引用)则按表名规则保留
      *
      * @access private
-     * @param SqlWriter $writer SQL 写入器
      * @param CompilerContextInterface $context 编译器上下文
      * @param Field $field 字段引用
+     * @param array<string,array{name:string,kind:string}> $tableMap 逻辑表名映射
      * @return string
      */
-    private function fieldSql(SqlWriter $writer,CompilerContextInterface $context,Field $field): string {
+    private function fieldSql(
+        CompilerContextInterface $context,
+        Field $field,
+        array $tableMap
+    ): string {
         if($field->isQualified()) {
             $table=$field->getTable();
-            $map=$writer->getTableMap();
-            if(isset($map[$table]))
-                $table=$map[$table];
-            return $this->identifierSql($context,$table,'table')
+            $kind='table';
+            if(isset($tableMap[$table])) {
+                $entry=$tableMap[$table];
+                $table=$entry['name'];
+                $kind=$entry['kind'];
+            }
+            return $this->identifierSql($context,$table,$kind)
                 .'.'.$this->identifierSql($context,$field->getColumn(),'column');
         }
         return $this->identifierSql($context,$field->getColumn(),'column');
@@ -578,21 +617,29 @@ final class MysqlCompiler implements SqlCompilerInterface {
     }
 
     /**
-     * 构建逻辑表名 → 实际 SQL 表名映射
+     * 构建逻辑表名 → 实际 SQL 表名与标识符类型映射
      *
-     * - 有别名 → 别名; 无别名 → 前缀后的表名(含"已含前缀则跳过"规则)
+     * - 有别名 → 别名(按别名规则命名); 无别名 → 前缀后的表名(按表名规则命名)
+     * - 同时登记别名本身, 使直接以别名限定字段也按别名规则命名
      *
      * @access private
      * @param CompilerContextInterface $context 编译器上下文
      * @param StatementDefinition $definition 语句定义
-     * @return array
+     * @return array<string,array{name:string,kind:string}>
      */
     private function buildTableMap(CompilerContextInterface $context,StatementDefinition $definition): array {
         $map=array();
         $add=function(Table $table) use (&$map,$context) {
-            $map[$table->getName()]=$table->hasAlias()
-                ? $table->getAlias()
-                : $this->prefixTable($table->getName(),$context->getTablePrefix());
+            if($table->hasAlias()) {
+                $alias=$table->getAlias();
+                $map[$table->getName()]=array('name'=>$alias,'kind'=>'alias');
+                $map[$alias]=array('name'=>$alias,'kind'=>'alias');
+                return;
+            }
+            $map[$table->getName()]=array(
+                'name'=>$this->prefixTable($table->getName(),$context->getTablePrefix()),
+                'kind'=>'table'
+            );
         };
         if($definition->getTable()!==null)
             $add($definition->getTable());

@@ -1193,11 +1193,15 @@ final class Error extends BaseError {
         try {
             // 优先刷容器注入的实现, 保证自定义 LogInterface 的缓冲同样落盘
             if($container!==null) {
+                $logger=null;
                 try {
-                    $container->get(LogInterface::class)->flush();
-                    return null;
+                    $logger=$container->get(LogInterface::class);
                 } catch(\Throwable) {
                     // 容器未绑定契约时回落到门面默认实现
+                }
+                if($logger!==null) {
+                    $logger->flush();
+                    return null;
                 }
             }
             Log::flush();

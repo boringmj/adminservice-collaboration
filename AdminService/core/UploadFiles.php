@@ -2,7 +2,7 @@
 
 namespace AdminService;
 
-use AdminService\Exception;
+use AdminService\exception\UploadException;
 use AdminService\UploadFile;
 use base\AbstractUploadFile;
 use base\AbstractUploadFiles;
@@ -109,6 +109,7 @@ final class UploadFiles extends AbstractUploadFiles {
      * @access protected
      * @param array<string,mixed> $files 文件列表
      * @return void
+     * @throws UploadException 文件超限、上传错误、非 SAPI 上传、临时文件缺失或绑定返回类型不符
      */
     protected function parse(array $files): void {
         $file_keys=['name','size','error','tmp_name'];
@@ -129,7 +130,7 @@ final class UploadFiles extends AbstractUploadFiles {
             $file_size=$files['size'][$i];
             // 处理文件大小验证
             if($file_size>$this->max_size)
-                throw new Exception('Uploaded file size exceeded');
+                throw new UploadException('Uploaded file size exceeded');
             $error=$files['error'][$i];
             $tmp_file=$files['tmp_name'][$i];
             $file_name=$files['name'][$i]??'unknown';
@@ -139,7 +140,7 @@ final class UploadFiles extends AbstractUploadFiles {
             if($error!==UPLOAD_ERR_OK) {
                 if($error!==UPLOAD_ERR_NO_FILE) {
                     // 忽略"未选择文件"错误
-                    throw new Exception('Invalid file upload',0,[
+                    throw new UploadException('Invalid file upload',0,[
                         'index'=>$i,
                         'error'=>$error,
                     ]);
@@ -148,12 +149,12 @@ final class UploadFiles extends AbstractUploadFiles {
             }
             // 安全验证: 驱动托管的文件不经过 SAPI 上传校验
             if(!$this->trusted_files&&!is_uploaded_file($tmp_file))
-                throw new Exception('Uploaded file is not a SAPI upload.',0,array(
+                throw new UploadException('Uploaded file is not a SAPI upload.',0,array(
                     'index'=>$i,
                     'tmp_name'=>$tmp_file
                 ));
             if(!file_exists($tmp_file))
-                throw new Exception('Uploaded temporary file is missing.',0,array(
+                throw new UploadException('Uploaded temporary file is missing.',0,array(
                     'index'=>$i,
                     'tmp_name'=>$tmp_file
                 ));
@@ -184,7 +185,7 @@ final class UploadFiles extends AbstractUploadFiles {
                 ? $this->container->build(UploadFile::class,...$arguments)
                 : new UploadFile(...$arguments);
             if(!$upload_file instanceof AbstractUploadFile)
-                throw new Exception('Upload file binding must return '.AbstractUploadFile::class.', got '.get_debug_type($upload_file).'.');
+                throw new UploadException('Upload file binding must return '.AbstractUploadFile::class.', got '.get_debug_type($upload_file).'.');
             $upload_file->setTrusted($this->trusted_files);
             $this->addFile($upload_file);
 

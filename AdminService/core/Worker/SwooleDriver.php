@@ -13,6 +13,7 @@ use function gzencode;
 use function implode;
 use function is_array;
 use function max;
+use function rawurlencode;
 use function strtolower;
 
 /**
@@ -41,6 +42,17 @@ final class SwooleDriver {
      */
     public function __construct(Worker $worker) {
         $this->worker=$worker;
+    }
+
+    /**
+     * 编码响应 Cookie 值(与 PHP SAPI 一致使用百分号编码)
+     *
+     * @access private
+     * @param string $value 原始值
+     * @return string
+     */
+    private static function encodeCookieValue(string $value): string {
+        return rawurlencode($value);
     }
 
     /**
@@ -125,9 +137,9 @@ final class SwooleDriver {
                     }
                     foreach($worker_response->cookies() as $name=>$item) {
                         if(is_array($item)) {
-                            $response->cookie(
+                            $response->rawcookie(
                                 (string)$name,
-                                (string)($item['value']??''),
+                                self::encodeCookieValue((string)($item['value']??'')),
                                 (int)($item['expire']??0),
                                 (string)($item['path']??'/'),
                                 (string)($item['domain']??''),
@@ -136,7 +148,7 @@ final class SwooleDriver {
                                 (string)($item['samesite']??'')
                             );
                         } else
-                            $response->cookie((string)$name,(string)$item);
+                            $response->rawcookie((string)$name,self::encodeCookieValue((string)$item));
                     }
                     if($stream!==null) {
                         // 分块写入; 生成器异常时只能截断响应, 由日志记录

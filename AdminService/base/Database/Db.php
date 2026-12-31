@@ -25,7 +25,10 @@ use base\ExecutionFlow;
 
 use function array_key_exists;
 use function array_merge;
+use function ctype_alnum;
+use function ctype_alpha;
 use function ctype_digit;
+use function ctype_space;
 use function explode;
 use function get_class;
 use function get_debug_type;
@@ -36,10 +39,18 @@ use function is_int;
 use function is_object;
 use function is_scalar;
 use function is_string;
+use function ltrim;
+use function ord;
 use function preg_match;
+use function preg_replace;
 use function serialize;
 use function spl_object_hash;
 use function str_starts_with;
+use function strlen;
+use function strpos;
+use function strtoupper;
+use function substr;
+use function trim;
 use function var_export;
 
 /**
@@ -208,8 +219,16 @@ final class Db {
      * @return void
      */
     public static function releaseCurrentSessions(): void {
-        foreach(self::$instances as $instance)
-            $instance->releaseCurrentSession();
+        $flow=self::contextKey();
+        $scope=self::$scopes[$flow]??'';
+        foreach(self::$sessions as $key=>$session) {
+            // 键结构: 实例哈希|执行流|请求作用域; 不依赖入口实例是否被缓存
+            $parts=explode('|',$key,3);
+            if(($parts[1]??'')!==$flow||($parts[2]??'')!==$scope)
+                continue;
+            $session->release();
+            unset(self::$sessions[$key]);
+        }
     }
 
     /**
@@ -521,34 +540,158 @@ final class Db {
     }
 
     /**
-     * 去除 SQL 前导空白与注释
+     * 去除 SQL 前导空白与普通注释, 解开前导可执行注释
      *
-     * - 支持 `/*..*\/`、`--` 行注释与 `#` 行注释, 用于首关键字判定
+     * - 支持 `/*..*\/`、`--` 行注释与 `#` 行注释
+     * - MySQL 可执行注释 `/*!...*\/` 参与执行, 仅去除标记与版本号, 保留内容供关键字判定
      *
      * @access private
      * @param string $sql SQL
      * @return string 去除后的 SQL
      */
     private static function stripLeadingComments(string $sql): string {
-        return (string)preg_replace(
-            '/^(?:\s|\/\*[\s\S]*?\*\/|--[^\n]*\n|#[^\n]*\n)*/',
-            '',
-            $sql
-        );
+        while(true) {
+            $sql=ltrim($sql);
+            if($sql==='')
+                return '';
+            // 可执行注释内容实际生效: 去掉标记与可选版本号后继续判定
+            if(str_starts_with($sql,'/*!')) {
+                $end=strpos($sql,'*/',3);
+                $content=substr($sql,3,$end===false?null:$end-3);
+                $content=(string)preg_replace('/^(?:\d{5,6})?\s*/','',$content,1);
+                $rest=$end===false?'':substr($sql,$end+2);
+                if(trim($content)==='') {
+                    $sql=$rest;
+                    continue;
+                }
+                $sql=$content.' '.$rest;
+                continue;
+            }
+            if(str_starts_with($sql,'/*')) {
+                $end=strpos($sql,'*/',2);
+                if($end===false)
+                    return '';
+                $sql=substr($sql,$end+2);
+                continue;
+            }
+            if((str_starts_with($sql,'--')&&(strlen($sql)===2||ctype_space($sql[2])||ord($sql[2])<32))
+                ||str_starts_with($sql,'#')) {
+                $end=strpos($sql,"\n");
+                if($end===false)
+                    return '';
+                $sql=substr($sql,$end+1);
+                continue;
+            }
+            return $sql;
+        }
     }
 
     /**
      * 判断原生 SQL 是否为写语句(按首关键字)
+     *
+     * - `WITH` 前缀按 CTE 后的主语句 DML 关键字判定
      *
      * @access private
      * @param string $sql SQL
      * @return bool
      */
     private static function isWriteSql(string $sql): bool {
-        return preg_match(
-            '/^(INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE|SET|USE|LOCK|UNLOCK)\b/i',
-            self::stripLeadingComments($sql)
-        )===1;
+        $sql=self::stripLeadingComments($sql);
+        if(preg_match(
+            '/^(INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE|SET|USE|LOCK|UNLOCK|LOAD)\b/i',
+            $sql
+        )===1)
+            return true;
+        if(preg_match('/^WITH\b/i',$sql)===1)
+            return self::cteMainStatementIsWrite($sql);
+        return false;
+    }
+
+    /**
+     * 判断 WITH 子句后的主语句是否为写语句
+     *
+     * - 跳过括号内 CTE 定义、字符串、带引号标识符与注释, 只看顶层第一个 DML 关键字
+     *
+     * @access private
+     * @param string $sql 已去除前导注释的 SQL
+     * @return bool
+     */
+    private static function cteMainStatementIsWrite(string $sql): bool {
+        $length=strlen($sql);
+        $depth=0;
+        $i=0;
+        while($i<$length) {
+            $char=$sql[$i];
+            if(ctype_space($char)) {
+                $i++;
+                continue;
+            }
+            // 字符串与带引号标识符
+            if($char==="'"||$char==='"'||$char==='`') {
+                $quote=$char;
+                $i++;
+                while($i<$length) {
+                    if($quote!=='`'&&$sql[$i]==='\\') {
+                        $i+=2;
+                        continue;
+                    }
+                    if($sql[$i]===$quote) {
+                        // 连续两个引号视为转义
+                        if($quote!=='`'&&$i+1<$length&&$sql[$i+1]===$quote) {
+                            $i+=2;
+                            continue;
+                        }
+                        $i++;
+                        break;
+                    }
+                    $i++;
+                }
+                continue;
+            }
+            // 块注释; 可执行注释内容参与执行, 只跳过标记与版本号
+            if($char==='/'&&$i+1<$length&&$sql[$i+1]==='*') {
+                if($i+2<$length&&$sql[$i+2]==='!') {
+                    $i+=3;
+                    while($i<$length&&ctype_digit($sql[$i]))
+                        $i++;
+                    continue;
+                }
+                $end=strpos($sql,'*/',$i+2);
+                $i=$end===false?$length:$end+2;
+                continue;
+            }
+            // 行注释: MySQL 的 -- 只有后跟空白或控制字符时才是注释
+            if(($char==='-'&&$i+1<$length&&$sql[$i+1]==='-'
+                &&($i+2>=$length||ctype_space($sql[$i+2])||ord($sql[$i+2])<32))||$char==='#') {
+                $end=strpos($sql,"\n",$i+1);
+                $i=$end===false?$length:$end+1;
+                continue;
+            }
+            if($char==='(') {
+                $depth++;
+                $i++;
+                continue;
+            }
+            if($char===')') {
+                if($depth>0)
+                    $depth--;
+                $i++;
+                continue;
+            }
+            if($depth===0&&(ctype_alpha($char)||$char==='_')) {
+                $start=$i;
+                while($i<$length&&(ctype_alnum($sql[$i])||$sql[$i]==='_'||$sql[$i]==='$'))
+                    $i++;
+                $word=strtoupper(substr($sql,$start,$i-$start));
+                if($word==='UPDATE'||$word==='DELETE'||$word==='INSERT'||$word==='REPLACE')
+                    return true;
+                if($word==='SELECT')
+                    return false;
+                continue;
+            }
+            $i++;
+        }
+        return false;
     }
 
     /**

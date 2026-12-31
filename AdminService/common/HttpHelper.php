@@ -13,6 +13,7 @@ use function curl_exec;
 use function curl_getinfo;
 use function curl_init;
 use function curl_setopt;
+use function in_array;
 use function is_array;
 use function is_numeric;
 use function is_string;
@@ -194,8 +195,10 @@ class HttpHelper {
             $method=strtoupper($this->request['method']??'GET');
             curl_setopt($ch,CURLOPT_CUSTOMREQUEST,$method);
             curl_setopt($ch,CURLOPT_HTTPHEADER,$this->dedupeHeaders($this->request['headers']??array()));
-            if($method=='POST')
-                curl_setopt($ch,CURLOPT_POSTFIELDS,$this->request['body']??'');
+            $body=$this->request['body']??'';
+            // POST 始终设置请求体; 其余可带体的方法仅在请求体非空时设置
+            if($method=='POST'||($body!==''&&in_array($method,array('PUT','PATCH','DELETE'),true)))
+                curl_setopt($ch,CURLOPT_POSTFIELDS,$body);
             curl_setopt($ch,CURLOPT_RETURNTRANSFER,true);
             curl_setopt($ch,CURLOPT_TIMEOUT,$this->request['timeout']??30);
             // 收集响应头行(与响应体分开, 不混入正文)

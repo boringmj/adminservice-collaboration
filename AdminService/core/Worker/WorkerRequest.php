@@ -3,10 +3,13 @@
 namespace AdminService\Worker;
 
 use function array_merge;
+use function explode;
 use function http_build_query;
 use function is_array;
+use function is_string;
 use function parse_str;
 use function parse_url;
+use function rawurldecode;
 use function strtoupper;
 
 /**
@@ -63,13 +66,68 @@ final class WorkerRequest {
     }
 
     /**
-     * 请求 URI
+     * 请求 URI(含查询串)
      *
      * @access public
      * @return string
      */
     public function uri(): string {
-        return $this->uri===''?'/':$this->uri;
+        $path=$this->pathPart();
+        $query=$this->resolvedQueryString();
+        return $query===''?$path:$path.'?'.$query;
+    }
+
+    /**
+     * 取 URI 的路径部分
+     *
+     * @access private
+     * @return string
+     */
+    private function pathPart(): string {
+        $uri=$this->uri===''?'/':$this->uri;
+        $path=explode('?',$uri,2)[0];
+        return $path===''?'/':$path;
+    }
+
+    /**
+     * 解析原始查询串
+     *
+     * - 显式传入的 queryString 优先; 否则由查询参数或 URI 自带的查询串推导
+     *
+     * @access private
+     * @return string
+     */
+    private function resolvedQueryString(): string {
+        if($this->queryString!==null)
+            return $this->queryString;
+        if($this->query!==array())
+            return http_build_query($this->query);
+        $url=parse_url($this->uri);
+        if(is_array($url)&&isset($url['query']))
+            return (string)$url['query'];
+        return '';
+    }
+
+    /**
+     * 按 PHP SAPI 规则解码 Cookie 值
+     *
+     * - 只做百分号解码, `+` 保持原样
+     *
+     * @access private
+     * @param array<string,mixed> $cookies 原始 Cookie
+     * @return array<string,mixed>
+     */
+    private static function decodeCookies(array $cookies): array {
+        $decoded=array();
+        foreach($cookies as $name=>$value) {
+            if(is_string($value))
+                $decoded[$name]=rawurldecode($value);
+            elseif(is_array($value))
+                $decoded[$name]=self::decodeCookies($value);
+            else
+                $decoded[$name]=$value;
+        }
+        return $decoded;
     }
 
     /**
@@ -90,16 +148,7 @@ final class WorkerRequest {
     public function sources(): array {
         $uri=$this->uri();
         $method=$this->method();
-        $url=parse_url($uri);
-        $query_string=$this->queryString;
-        if($query_string===null) {
-            if($this->query!==array())
-                $query_string=http_build_query($this->query);
-            elseif(is_array($url)&&isset($url['query']))
-                $query_string=(string)$url['query'];
-            else
-                $query_string='';
-        }
+        $query_string=$this->resolvedQueryString();
         $query=$this->query;
         if($query===array()&&$query_string!=='')
             parse_str($query_string,$query);
@@ -117,7 +166,7 @@ final class WorkerRequest {
             'headers'=>$this->headers,
             'query'=>$query,
             'post'=>$this->post,
-            'cookie'=>$this->cookies,
+            'cookie'=>self::decodeCookies($this->cookies),
             'rawInput'=>$this->rawInput,
             'files'=>$this->files,
             'trustedFiles'=>$this->trusted_files

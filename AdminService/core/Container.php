@@ -601,12 +601,39 @@ final class Container implements \base\Container {
     private function matchesBindingConstraints(object $object,array $constraints): bool {
         foreach($constraints as $name=>$target) {
             if($target===null) {
-                if(!$this->isCurrentFactoryInstance($object,$name))
+                if(!$this->isCurrentFactoryInstance($object,$name)
+                    &&!$this->isAncestorExplicitInstance($object,$name))
                     return false;
             } elseif(!$object instanceof $target)
                 return false;
         }
         return true;
+    }
+
+    /**
+     * 判断对象是否为祖先容器在指定契约名上的显式登记实例
+     *
+     * - 祖先显式 `instance()` 覆盖同名闭包绑定时, 子容器沿用该覆盖实例
+     * - 当前容器本地重新绑定时不沿用祖先显式实例
+     *
+     * @access private
+     * @param object $object 候选实例
+     * @param string $name 契约名
+     * @return bool
+     */
+    private function isAncestorExplicitInstance(object $object,string $name): bool {
+        if(isset($this->local_bindings[$name]))
+            return false;
+        $resolved=$this->resolve($name);
+        foreach(array($name,$resolved) as $key) {
+            for($container=$this;$container!==null;$container=$container->parent) {
+                if(isset($container->container[$key])
+                    &&$container->container[$key]===$object
+                    &&!isset($container->resolved_container[$key]))
+                    return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -920,6 +947,8 @@ final class Container implements \base\Container {
     /**
      * 登记一个已实例化对象(按真实类名存储)
      *
+     * - 仅根容器按配置实例切换元数据缓存; 子容器共享父容器元数据, 登记配置不改写它
+     *
      * @access public
      * @param string $name 对象名(类名 / 接口名 / 别名)
      * @param object $object 对象
@@ -927,8 +956,8 @@ final class Container implements \base\Container {
      */
     public function instance(string $name,object $object): void {
         $this->registerInstance($name,$object);
-        // 容器登记配置后, 容器元数据缓存跟随容器配置, 不再使用门面配置
-        if($object instanceof ConfigInterface)
+        // 根容器登记配置后, 容器元数据缓存跟随容器配置, 不再使用门面配置
+        if($this->parent===null&&$object instanceof ConfigInterface)
             $this->metadata->setConfig($object);
     }
 
@@ -1472,7 +1501,9 @@ final class Container implements \base\Container {
      */
     private function makeInternal(string $name,bool $is_force,array &$flags,?string $key=null): object {
         $key??=ExecutionFlow::key();
-        $had_stack=array_key_exists($key,$this->build_stacks);
+        // 根构建外参数解析经 currentBuildStack() 留下的空栈不是进行中的构建, 收尾时移除
+        $had_stack=array_key_exists($key,$this->build_stacks)
+            &&($this->build_stacks[$key]!==array()||isset($this->build_journals[$key]));
         if($had_stack)
             $previous_stack=&$this->build_stacks[$key];
         $this->build_stacks[$key]=&$flags;

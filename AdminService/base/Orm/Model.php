@@ -895,6 +895,8 @@ abstract class Model {
                 unset($this->attributes[$field]);
             return false;
         }
+        // 只把恢复的字段标为干净, 保留其他未保存字段的脏状态
+        $this->original[$field]=null;
         return true;
     }
 

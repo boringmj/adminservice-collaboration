@@ -3,6 +3,7 @@
 namespace AdminService;
 
 use AdminService\Config\Env;
+use AdminService\Config\EnvSnapshot;
 
 use function array_pop;
 use function dirname;
@@ -86,6 +87,7 @@ final class Runtime {
      * 重新读取环境快照并重算 runtime 路径
      *
      * - 常驻进程运行期修改 `.env` / `RUNTIME_PATH` 后使用
+     * - 显式传入 env 时同步替换进程快照
      * - 只负责 env 快照与路径缓存；已构建的 Config\Repository 仍需调用方重新装配
      *
      * @access public
@@ -95,6 +97,8 @@ final class Runtime {
     public static function reload(?Env $env=null): string {
         if($env===null)
             env_reset();
+        else
+            EnvSnapshot::replace($env);
         self::$path=null;
         return self::$path=self::path($env);
     }
@@ -170,9 +174,15 @@ final class Runtime {
             }
             $segments[]=$segment;
         }
-        // UNC 缺少共享名、文件系统根与空路径不是独立的 runtime 目录, 按非法值回落默认目录
-        if($pending_unc||$segments===array())
+        // UNC 缺少共享名、文件系统根与空路径不是独立的 runtime 目录, 按非法值回落默认目录;
+        // 无根相对路径折叠为空时保持当前目录, 恢复既有语义
+        if($pending_unc)
             return $default;
+        if($segments===array()) {
+            if($rooted||$prefix!=='')
+                return $default;
+            return '.';
+        }
         return $prefix.implode('/',$segments);
     }
 

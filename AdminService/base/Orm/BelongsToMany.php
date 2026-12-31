@@ -3,6 +3,7 @@
 namespace base\Orm;
 
 use base\Database\Db;
+use base\Database\Exception\QueryException;
 use base\Database\Query\Query;
 use base\Orm\Exception\OrmException;
 
@@ -13,6 +14,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function is_array;
+use function max;
 use function range;
 
 /**
@@ -144,6 +146,29 @@ class BelongsToMany extends Relation {
         if(!$this->applyPivot())
             return 0;
         return parent::count();
+    }
+
+    /**
+     * 分页查询(自动注入中间表过滤)
+     *
+     * - 先应用中间表约束, 计数与当前页查询都带中间表过滤
+     * - 父模型未持久化或中间表无关联时返回空分页结果
+     *
+     * @access public
+     * @param int $perPage 每页条数
+     * @param int $page 当前页码(从 1 开始)
+     * @return Paginator
+     * @throws QueryException perPage 小于 1
+     */
+    public function paginate(int $perPage=15,int $page=1): Paginator {
+        if($perPage<1)
+            throw new QueryException('Invalid per page.',100701,array(
+                'per_page'=>$perPage
+            ));
+        $page=max(1,$page);
+        if(!$this->applyPivot())
+            return new Paginator(new ModelCollection($this->modelClass),0,$perPage,$page);
+        return parent::paginate($perPage,$page);
     }
 
     /**

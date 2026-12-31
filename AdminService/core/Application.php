@@ -588,16 +588,17 @@ final class Application {
             // 请求边界统一落盘日志; 前置清理异常也不能跳过
             try {
                 $container=$context?->container();
-                $flushed=false;
+                $logger=null;
                 if($container!==null) {
                     try {
-                        $container->get(LogInterface::class)->flush();
-                        $flushed=true;
+                        $logger=$container->get(LogInterface::class);
                     } catch(\Throwable) {
                         // 容器未绑定契约时回落到门面默认实现
                     }
                 }
-                if(!$flushed)
+                if($logger!==null)
+                    $logger->flush();
+                else
                     Log::flush();
             } catch(\Throwable $e) {
                 error_log('Log flush failed at request end: '.$e->getMessage());

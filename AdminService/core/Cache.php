@@ -377,7 +377,8 @@ final class Cache implements CacheInterface {
      */
     public function clear(): bool {
         $path=$this->poolPath();
-        if(is_link($path))
+        // 不跟随符号链接, 避免清理范围越过配置的缓存目录
+        if(is_link($path)||is_link($this->kvRoot())||is_link($this->cacheRoot()))
             return false;
         if(!is_dir($path))
             return true;
@@ -421,14 +422,15 @@ final class Cache implements CacheInterface {
         $root=$this->compileRoot();
         if($target===null) {
             $ok=true;
-            if(is_link($root))
+            // 不跟随符号链接, 避免清理范围越过配置的缓存目录
+            if(is_link($root)||is_link($this->cacheRoot()))
                 $ok=false;
             elseif(is_dir($root))
                 $ok=$this->removeDirectoryContents($root);
             // 引导期快照固定写入 runtime; cache.path 改到别处时也要清掉它们
             $runtime=$this->runtimeCompileRoot();
             if($runtime!==$root) {
-                if(is_link($runtime))
+                if($this->runtimeCompilePathHasSymlink())
                     $ok=false;
                 elseif(is_dir($runtime))
                     $ok=$this->removeDirectoryContents($runtime)&&$ok;
@@ -451,7 +453,7 @@ final class Cache implements CacheInterface {
             return $ok;
         }
         // 不跟随符号链接, 避免清理范围越过配置的缓存目录
-        if(is_link($root))
+        if(is_link($root)||is_link($this->cacheRoot()))
             return false;
         if($resolved===CacheTarget::View)
             return DirectoryCleaner::clear($root.'/view');
@@ -469,7 +471,7 @@ final class Cache implements CacheInterface {
         if($resolved===CacheTarget::Config) {
             $runtime=$this->runtimeCompileRoot();
             if($runtime!==$root) {
-                if(is_link($runtime))
+                if($this->runtimeCompilePathHasSymlink())
                     $ok=false;
                 else
                     $ok=$this->removeFile($runtime.'/config.cache.php')&&$ok;
@@ -497,8 +499,13 @@ final class Cache implements CacheInterface {
             $ok=$this->removeDirectoryContents($root,true);
         // 配置快照是引导期例外, 即使 cache.path 自定义也要一并清理
         $runtime=$this->runtimeCompileRoot();
-        if($runtime!==$this->compileRoot())
-            $ok=$this->removeFile($runtime.'/config.cache.php')&&$ok;
+        if($runtime!==$this->compileRoot()) {
+            // 不跟随符号链接, 避免清理范围越过 runtime 的编译目录
+            if($this->runtimeCompilePathHasSymlink())
+                $ok=false;
+            else
+                $ok=$this->removeFile($runtime.'/config.cache.php')&&$ok;
+        }
         if(EnvCache::clear())
             EnvSnapshot::reset();
         else
@@ -1358,6 +1365,22 @@ final class Cache implements CacheInterface {
      */
     private function runtimeCompileRoot(): string {
         return rtrim(str_replace('\\','/',Runtime::path()),'/').'/cache/compile';
+    }
+
+    /**
+     * Runtime 到编译缓存根的路径链是否存在符号链接
+     *
+     * - 防止 runtime/cache 等中间层级为符号链接时沿链接清理外部文件
+     *
+     * @access private
+     * @return bool
+     */
+    private function runtimeCompilePathHasSymlink(): bool {
+        $runtime=rtrim(str_replace('\\','/',Runtime::path()),'/');
+        if($runtime!==''&&is_link($runtime))
+            return true;
+        $cache=$runtime.'/cache';
+        return is_link($cache)||is_link($cache.'/compile');
     }
 
     /**

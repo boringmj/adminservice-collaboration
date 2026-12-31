@@ -95,12 +95,14 @@ class ModelCollection implements Countable, IteratorAggregate {
     /**
      * 获取指定位置的模型
      *
+     * - 按位置取, 与数组键无关(过滤后的集合键可能不连续)
+     *
      * @access public
-     * @param int $index 索引
+     * @param int $index 位置索引
      * @return Model|null
      */
     public function get(int $index): ?Model {
-        return $this->models[$index]??null;
+        return array_values($this->models)[$index]??null;
     }
 
     /**

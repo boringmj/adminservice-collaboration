@@ -443,6 +443,21 @@ final class DtoController {
     }
 
     /**
+     * 来源枚举与掩码组合
+     *
+     * @access public
+     * @param EnumSourceDto $dto 参数
+     * @return array<string,mixed>
+     */
+    public function enumSource(EnumSourceDto $dto): array {
+        return array(
+            'fromGet'=>$dto->fromGet,
+            'fromPost'=>$dto->fromPost,
+            'fromBoth'=>$dto->fromBoth
+        );
+    }
+
+    /**
      * 嵌套 DTO 的字段级数据区
      *
      * @access public

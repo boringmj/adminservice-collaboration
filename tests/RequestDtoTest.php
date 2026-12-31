@@ -480,6 +480,38 @@ class RequestDtoTest extends TestCase {
     }
 
     /**
+     * 测试: 来源枚举声明与位掩码组合按字段生效
+     *
+     * @access public
+     * @return void
+     */
+    public function testEnumSourceAttributesApplyMasks(): void {
+        $request=new HttpRequest(array(
+            'query'=>array('fromGet'=>'Q','fromPost'=>'Q2','fromBoth'=>'Q3'),
+            'post'=>array('fromGet'=>'P0','fromPost'=>'P','fromBoth'=>'P2'),
+            'server'=>array()
+        ));
+        $request->setAttribute('fromGet','A');
+        $container=$this->container();
+        $container->instance(Request::class,$request);
+        $result=$this->exec($container,'enumSource');
+        $this->assertSame('Q',$result['fromGet']);
+        $this->assertSame('P',$result['fromPost']);
+        $this->assertSame('Q3',$result['fromBoth']);
+
+        // 组合掩码在查询串缺键时回落到 POST 位
+        $post_only=new HttpRequest(array(
+            'query'=>array('fromPost'=>'Q2'),
+            'post'=>array('fromBoth'=>'P2'),
+            'server'=>array()
+        ));
+        $container=$this->container();
+        $container->instance(Request::class,$post_only);
+        $result=$this->exec($container,'enumSource');
+        $this->assertSame('P2',$result['fromBoth']);
+    }
+
+    /**
      * 测试: 嵌套 DTO 忽略字段级数据区
      *
      * @access public

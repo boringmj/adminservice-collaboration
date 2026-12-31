@@ -29,7 +29,7 @@ return array(
             // 注意: multipart/form-data 未登记; 非 POST 的 multipart 请求 input() 为空, 原始体用 rawInput()
         ),
         'param'=>array(
-            'input'=>Request::POST_PARAM, // 把 input 参数合并进哪个输入区: `0` 不合并, 取 Request::*_PARAM;这里默认合并进 POST
+            'input'=>Request::POST_PARAM, // 把 input 参数合并进哪个输入区: `0` 不合并, 取 Request::*_PARAM 之一、\base\RequestSource 枚举或来源名(Get/Post/Cookie);这里默认合并进 POST
             'order'=>'CGP' // 参数处理顺序,默认为CGP,即Cookie<Get<Post,目前仅支持Cookie,Get,Post
         ),
         'dto'=>array(

@@ -6,6 +6,7 @@ use AdminService\Config\Repository;
 use base\ConfigInterface;
 
 use base\Request;
+use base\RequestSource;
 use base\AbstractInputProcessor;
 use base\Container as ContainerContract;
 use base\RuntimePathInterface;
@@ -19,7 +20,9 @@ use function file_get_contents;
 use function function_exists;
 use function in_array;
 use function is_array;
+use function is_string;
 use function is_subclass_of;
+use function preg_match;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -222,7 +225,7 @@ final class HttpRequest extends Request {
     /**
      * 解析Input信息
      *
-     * - 按Content-Type查找处理器, 解析结果可选合并进query/post/cookie(见配置项`request.default.param.input`)
+     * - 按Content-Type查找处理器, 解析结果可选合并进query/post/cookie(见配置项`request.default.param.input`, 接受 `RequestSource` 枚举、来源名或单个 `Request::*_PARAM` 整数)
      * - `multipart/form-data` 目前**没有**登记结构化解析器(尤其 PUT/PATCH/DELETE; PHP 只自动填充 POST 的 `$_POST`):
      *   这类请求的 `input()` 为空, 但 `rawInput()` 始终保留原始请求体, 需要字段请自行解析或改用 POST
      *
@@ -248,6 +251,16 @@ final class HttpRequest extends Request {
         $this->input->init($parser->toArray());
         // 判断是否需要将input参数与其他参数合并
         $input=$this->config()->get('request.default.param.input',0);
+        if($input instanceof RequestSource)
+            $input=$input->value;
+        elseif(is_string($input)) {
+            // 枚举配置被 .env 路径键覆盖时得到字符串: 接受来源名或整数字符串
+            $source=RequestSource::tryFromName($input);
+            if($source!==null)
+                $input=$source->value;
+            elseif(preg_match('/^\d+$/',$input)===1)
+                $input=(int)$input;
+        }
         switch($input) {
             case self::GET_PARAM:
                 $this->query->batchSet($this->input->all());

@@ -10,6 +10,7 @@ namespace base;
  * - 输入区(query / post / cookie / header / input / server): 传参数名取单个, 不传取该区全部
  * - attributes 区存放程序内部附加数据(如路由参数), 不属于输入, 但在 {@see param()} 中优先于任一输入区
  * - 相关方法(修改请求参数)为中间件提供便利, 有效期仅限本次请求
+ * - 单个参数来源可用 `RequestSource` 枚举表示; 参数方法仍接收整数位掩码
  */
 abstract class Request {
 

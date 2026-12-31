@@ -31,6 +31,14 @@ final class ContractResolver {
     private ReflectionCache $reflections;
 
     /**
+     * 请求 DTO 类型解析缓存(类型表达式 → [候选类, 是否命中 DTO 接口])
+     *
+     * - 仅依赖已加载的类层级, 进程内只读
+     * @var array<string,array{0:class-string|null,1:bool}>
+     */
+    private array $dto_class_cache=array();
+
+    /**
      * 真实类名解析回调(签名: string $class => string)
      * @var (Closure(string):string)|null
      */
@@ -139,6 +147,10 @@ final class ContractResolver {
      * @return object|null
      */
     public function getBoundInstance(array $types,?string $key=null): ?object {
+        $finder=$this->instance_finder;
+        $class_resolver=$this->class_resolver;
+        $acceptor=$this->instance_acceptor;
+        $factory_builder=$this->factory_builder;
         foreach($types as $type) {
             if($type===''||$type==='NULL'||$type==='mixed')
                 continue;
@@ -148,15 +160,17 @@ final class ContractResolver {
                     return $bound;
                 continue;
             }
-            $bound=$this->findInstance($type);
-            if($bound!==null&&$this->acceptsInstance($bound,array($type)))
+            $bound=$finder===null?null:$finder($type);
+            if($bound!==null)
                 return $bound;
-            $real=$this->resolve($type);
-            $bound=$this->findInstance($real);
-            if($bound!==null&&$this->acceptsInstance($bound,array($type)))
-                return $bound;
+            $real=$class_resolver===null?$type:$class_resolver($type);
+            if($real!==$type) {
+                $bound=$finder===null?null:$finder($real);
+                if($bound!==null&&($acceptor===null||$acceptor($bound,array($type))))
+                    return $bound;
+            }
             // 闭包工厂绑定优先于自动实现类查找; 已登记实例仍优先
-            $built=$this->buildFactory($real,$key);
+            $built=$factory_builder===null?null:$factory_builder($real,$key);
             if($built!==null)
                 return $built;
             if(interface_exists($real)||(class_exists($real)&&$this->reflections->getClass($real)->isAbstract())) {
@@ -248,6 +262,14 @@ final class ContractResolver {
      * @return class-string|null 请求 DTO 类名
      */
     public function resolveRequestDtoClass(string $type,?string &$dto_interface_type=null): ?string {
+        if(isset($this->dto_class_cache[$type])) {
+            [$candidate,$has_interface]=$this->dto_class_cache[$type];
+            if($candidate!==null)
+                return $candidate;
+            if($has_interface&&$dto_interface_type===null)
+                $dto_interface_type=$type;
+            return null;
+        }
         $candidates=array();
         $dto_interface=null;
         foreach(TypeExpression::members($type) as $member) {
@@ -262,9 +284,12 @@ final class ContractResolver {
                 $candidates[]=$member;
         }
         foreach($candidates as $candidate) {
-            if(TypeExpression::matchesClass($candidate,array($type)))
+            if(TypeExpression::matchesClass($candidate,array($type))) {
+                $this->dto_class_cache[$type]=array($candidate,true);
                 return $candidate;
+            }
         }
+        $this->dto_class_cache[$type]=array(null,$dto_interface!==null);
         if($dto_interface!==null&&$dto_interface_type===null)
             $dto_interface_type=$type;
         return null;

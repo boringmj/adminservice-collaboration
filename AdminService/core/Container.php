@@ -153,6 +153,24 @@ final class Container implements \base\Container {
     private array $factory_singleton_class=array();
 
     /**
+     * 单契约绑定约束缓存(契约名 → 约束数组, 空数组表示无约束)
+     *
+     * - 只依赖当前容器的绑定 / 别名 / 闭包工厂表, 不缓存候选实例的接受结果
+     * - 绑定 / 别名 / 闭包工厂变更时清空; `fork()` 复制快照; `reset()` 保留
+     * @var array<string,array<string,class-string|null>>
+     */
+    private array $binding_constraint_cache=array();
+
+    /**
+     * 名称解析结果缓存(原名 → 解析后的真实类名)
+     *
+     * - 只依赖当前容器的绑定 / 别名表; 绑定 / 别名 / 闭包工厂变更时清空
+     * - `fork()` 复制快照; `reset()` 保留
+     * @var array<string,string>
+     */
+    private array $resolve_cache=array();
+
+    /**
      * 反射缓存(实例状态)
      * @var ReflectionCache
      */
@@ -210,25 +228,11 @@ final class Container implements \base\Container {
         $this->classes=new ClassFinder($this->reflections);
         $this->autowire=new Autowire($this->reflections,$this->metadata);
         $this->contracts=new ContractResolver($this->reflections);
-        $this->contracts->setClassResolver(function(string $class): string {
-            return $this->resolve($class);
-        });
-        $this->contracts->setInstanceFinder(function(string $name): ?object {
-            return $this->findInstance($name);
-        });
-        $this->contracts->setMatchingInstanceFinder(function(callable $predicate,array $contracts): ?object {
-            return $this->findFirstInstance($predicate,$contracts);
-        });
-        $this->contracts->setInstanceAcceptor(function(object $object,array $contracts): bool {
-            return $this->acceptsBindingConstraints($object,$contracts);
-        });
-        $this->contracts->setFactoryBuilder(function(string $name,?string $key): ?object {
-            if(!isset($this->factory_container[$name]))
-                return null;
-            $key??=ExecutionFlow::key();
-            $stack=&$this->currentBuildStack($key);
-            return $this->makeInternal($name,false,$stack,$key);
-        });
+        $this->contracts->setClassResolver($this->resolve(...));
+        $this->contracts->setInstanceFinder($this->findInstance(...));
+        $this->contracts->setMatchingInstanceFinder($this->findFirstInstance(...));
+        $this->contracts->setInstanceAcceptor($this->acceptsBindingConstraints(...));
+        $this->contracts->setFactoryBuilder($this->buildFactoryBinding(...));
         // 装配器: 类名解析 + 按类名装配实例 + 参数解析(初始化方法注入) + 代理创建(注入容器)
         $this->autowire->setArgumentResolver($this->arguments);
         // 参数解析器: 配置项取值(接到"容器里登记的配置实例"; 组件因此既不依赖配置实现, 也不依赖配置门面)
@@ -490,15 +494,21 @@ final class Container implements \base\Container {
      */
     private function findInstance(string $name,bool $from_ancestor=false): ?object {
         if(isset($this->container[$name])
-            &&$this->acceptsBindingConstraints($this->container[$name],array($name))
-            &&(!$from_ancestor||!$this->isFactoryCacheEntry($name)))
-            return $this->container[$name];
+            &&(!$from_ancestor||!$this->isFactoryCacheEntry($name))) {
+            if(!$from_ancestor&&!isset($this->resolved_container[$name]))
+                return $this->container[$name];
+            $constraints=$this->binding_constraint_cache[$name]??$this->bindingConstraintFor($name);
+            if($constraints===array()||$this->acceptsBindingConstraintSet($this->container[$name],$constraints))
+                return $this->container[$name];
+        }
         if($this->parent!==null
             &&!isset($this->local_bindings[$name])) {
             $instance=$this->parent->findInstance($name,true);
-            if($instance!==null
-                &&$this->acceptsBindingConstraints($instance,array($name)))
-                return $instance;
+            if($instance!==null) {
+                $constraints=$this->binding_constraint_cache[$name]??$this->bindingConstraintFor($name);
+                if($constraints===array()||$this->acceptsBindingConstraintSet($instance,$constraints))
+                    return $instance;
+            }
         }
         return null;
     }
@@ -555,10 +565,21 @@ final class Container implements \base\Container {
      * @return bool
      */
     private function acceptsBindingConstraints(object $object,array $contracts): bool {
-        $constraints=$this->bindingConstraints($contracts);
+        return $this->acceptsBindingConstraintSet($object,$this->bindingConstraints($contracts));
+    }
+
+    /**
+     * 按已解析的约束集合判断候选实例是否可用
+     *
+     * @access private
+     * @param object $object 候选实例
+     * @param array<string,class-string|null> $constraints 契约名 → 绑定目标类( null 表示闭包绑定)
+     * @return bool
+     */
+    private function acceptsBindingConstraintSet(object $object,array $constraints): bool {
         if($constraints===array())
             return true;
-        if(isset($this->explicitInstanceIds()[spl_object_id($object)]))
+        if($this->isExplicitInstance($object))
             return true;
         return $this->matchesBindingConstraints($object,$constraints);
     }
@@ -576,18 +597,63 @@ final class Container implements \base\Container {
      */
     private function bindingConstraints(array $contracts): array {
         $constraints=array();
-        foreach($contracts as $name) {
-            if($name===''||$name==='NULL'||$name==='mixed')
-                continue;
-            $target=$this->resolve($name);
-            if(isset($this->factory_container[$name])||isset($this->factory_container[$target])) {
-                $constraints[$name]=null;
-                continue;
-            }
-            if($target!==$name&&(class_exists($target)||interface_exists($target)))
-                $constraints[$name]=$target;
-        }
+        foreach($contracts as $name)
+            $constraints+=$this->bindingConstraintFor($name);
         return $constraints;
+    }
+
+    /**
+     * 取单契约的绑定约束命中缓存
+     *
+     * @access private
+     * @param string $name 契约名
+     * @return array<string,class-string|null> 契约名 → 绑定目标类( null 表示闭包绑定)
+     */
+    private function bindingConstraintFor(string $name): array {
+        if(isset($this->binding_constraint_cache[$name]))
+            return $this->binding_constraint_cache[$name];
+        $constraint=array();
+        if($name!==''&&$name!=='NULL'&&$name!=='mixed') {
+            $target=$this->resolve($name);
+            if(isset($this->factory_container[$name])||isset($this->factory_container[$target]))
+                $constraint=array($name=>null);
+            elseif($target!==$name&&(class_exists($target)||interface_exists($target)))
+                $constraint=array($name=>$target);
+        }
+        $this->binding_constraint_cache[$name]=$constraint;
+        return $constraint;
+    }
+
+    /**
+     * 判断对象是否由当前容器显式登记
+     *
+     * @access private
+     * @param object $object 候选对象
+     * @return bool
+     */
+    private function isExplicitInstance(object $object): bool {
+        foreach($this->container as $name=>$instance) {
+            if($instance===$object&&!isset($this->resolved_container[$name]))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * 契约解析器按名称构建闭包工厂绑定
+     *
+     * @access private
+     * @param string $name 绑定名
+     * @param string|null $key 执行流标识
+     * @return object|null 未绑定闭包工厂时返回 null
+     * @throws Exception
+     */
+    private function buildFactoryBinding(string $name,?string $key): ?object {
+        if(!isset($this->factory_container[$name]))
+            return null;
+        $key??=ExecutionFlow::key();
+        $stack=&$this->currentBuildStack($key);
+        return $this->makeInternal($name,false,$stack,$key);
     }
 
     /**
@@ -851,6 +917,8 @@ final class Container implements \base\Container {
         $child->factory_cached=$this->factory_cached;
         $child->factory_singleton=$this->factory_singleton;
         $child->factory_singleton_class=$this->factory_singleton_class;
+        $child->binding_constraint_cache=$this->binding_constraint_cache;
+        $child->resolve_cache=$this->resolve_cache;
         // 参数转换开关跟随父容器(它属进程级配置, 不是请求级状态)
         $child->arguments->setParamCast($this->arguments->getParamCast());
         return $child;
@@ -991,7 +1059,8 @@ final class Container implements \base\Container {
             $key=ExecutionFlow::key();
             $this->journalOld('container',$real,$key);
             $this->journalOld('resolved_container',$real,$key);
-            $this->journalOld('factory_cache_entries',$real,$key);
+            if(isset($this->factory_cache_entries[$real]))
+                $this->journalOld('factory_cache_entries',$real,$key);
         }
         $this->container[$real]=$object;
         unset($this->resolved_container[$real],$this->factory_cache_entries[$real]);
@@ -1010,16 +1079,26 @@ final class Container implements \base\Container {
      * @throws Exception
      */
     private function resolve(string $name,int $max_depth=255): string {
+        $use_cache=$max_depth===255;
+        if($use_cache&&isset($this->resolve_cache[$name]))
+            return $this->resolve_cache[$name];
+        $original=$name;
         while(true) {
             if(isset($this->alias_container[$name]))
                 $target=$this->alias_container[$name];
             elseif(isset($this->class_container[$name]))
                 $target=$this->class_container[$name];
-            else
+            else {
+                if($use_cache)
+                    $this->resolve_cache[$original]=$name;
                 return $name;
+            }
             // 自身映射(自别名 / 自绑定)原样返回
-            if($target===$name)
+            if($target===$name) {
+                if($use_cache)
+                    $this->resolve_cache[$original]=$name;
                 return $name;
+            }
             if($max_depth--<=0)
                 throw new Exception('Maximum recursion depth exceeded while resolving class "'.$name.'"');
             $name=$target;
@@ -1042,6 +1121,8 @@ final class Container implements \base\Container {
      * @throws Exception
      */
     public function bind(string $abstract,string|Closure $concrete): void {
+        $this->binding_constraint_cache=array();
+        $this->resolve_cache=array();
         if($concrete instanceof Closure) {
             // 闭包工厂与类绑定互斥; 先清掉旧映射和旧自动缓存, 避免 resolve()/findInstance() 继续返回旧结果
             $this->clearResolvedBinding($abstract);
@@ -1090,6 +1171,8 @@ final class Container implements \base\Container {
         if($this->wouldCycle($alias,$abstract))
             throw new Exception('Circular alias detected for "'.$alias.'" and "'.$abstract.'"');
         $this->alias_container[$alias]=$abstract;
+        $this->binding_constraint_cache=array();
+        $this->resolve_cache=array();
     }
 
     /**
@@ -1129,6 +1212,8 @@ final class Container implements \base\Container {
      * @throws Exception
      */
     public function factory(string $abstract,Closure $concrete): void {
+        $this->binding_constraint_cache=array();
+        $this->resolve_cache=array();
         $this->clearResolvedBinding($abstract);
         unset(
             $this->class_container[$abstract],
@@ -1331,10 +1416,12 @@ final class Container implements \base\Container {
     private function buildSet(string $name,object $object,string $flow): void {
         $this->journalOld('container',$name,$flow);
         $this->journalOld('resolved_container',$name,$flow);
-        $this->journalOld('factory_cache_entries',$name,$flow);
+        if(isset($this->factory_cache_entries[$name])) {
+            $this->journalOld('factory_cache_entries',$name,$flow);
+            unset($this->factory_cache_entries[$name]);
+        }
         $this->container[$name]=$object;
         $this->resolved_container[$name]=true;
-        unset($this->factory_cache_entries[$name]);
     }
 
     /**

@@ -642,6 +642,70 @@ class ContainerBindingTest extends TestCase {
         $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
     }
 
+    /**
+     * 测试绑定约束缓存在 bind() 后失效
+     *
+     * @return void
+     */
+    public function testLookupConstraintCacheInvalidatesOnBind(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalFirstInterface::class,$old);
+        $child=$parent->fork();
+        $this->assertSame($old,$child->make(RegressionLocalFirstInterface::class));
+        $child->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$child->make(RegressionLocalFirstInterface::class));
+    }
+
+    /**
+     * 测试绑定约束缓存在 alias() 后失效
+     *
+     * @return void
+     */
+    public function testLookupConstraintCacheInvalidatesOnAlias(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalFirstInterface::class,$old);
+        $child=$parent->fork();
+        $child->bind(RegressionLocalAliasInterface::class,RegressionLocalNewBoth::class);
+        $this->assertSame($old,$child->make(RegressionLocalFirstInterface::class));
+        $child->alias(RegressionLocalFirstInterface::class,RegressionLocalAliasInterface::class);
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$child->make(RegressionLocalFirstInterface::class));
+    }
+
+    /**
+     * 测试绑定约束缓存在 factory() 后失效
+     *
+     * @return void
+     */
+    public function testLookupConstraintCacheInvalidatesOnFactory(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalFirstInterface::class,$old);
+        $child=$parent->fork();
+        $this->assertSame($old,$child->make(RegressionLocalFirstInterface::class));
+        $new=new RegressionLocalNewBoth();
+        $child->factory(RegressionLocalFirstInterface::class,function() use($new): object {
+            return $new;
+        });
+        $this->assertSame($new,$child->make(RegressionLocalFirstInterface::class));
+    }
+
+    /**
+     * 测试 fork() 复制绑定约束缓存与分叉时绑定表一致
+     *
+     * @return void
+     */
+    public function testLookupConstraintCacheFollowsForkSnapshot(): void {
+        $parent=new Container();
+        $parent->bind(RegressionLocalFirstInterface::class,RegressionLocalOldBoth::class);
+        $this->assertInstanceOf(RegressionLocalOldBoth::class,$parent->make(RegressionLocalFirstInterface::class));
+        $child=$parent->fork();
+        $parent->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $this->assertInstanceOf(RegressionLocalOldBoth::class,$child->make(RegressionLocalFirstInterface::class));
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$parent->make(RegressionLocalFirstInterface::class));
+    }
+
 }
 
 /**

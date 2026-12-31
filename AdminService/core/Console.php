@@ -16,6 +16,7 @@ use AdminService\Console\Command\WorkerStartCommand;
 use AdminService\Console\CommandRegistry;
 use AdminService\Console\Input;
 use AdminService\Console\Output;
+use base\CommandExitCode;
 use base\CommandInterface;
 use InvalidArgumentException;
 use Throwable;
@@ -51,10 +52,11 @@ use function version_compare;
 final class Console {
 
     /**
-     * 退出码
+     * 退出码(与 `CommandExitCode` 枚举一致)
      */
-    private const EXIT_SUCCESS=0;
-    private const EXIT_INVALID=2;
+    private const EXIT_SUCCESS=CommandExitCode::Success->value;
+    private const EXIT_FAILURE=CommandExitCode::Failure->value;
+    private const EXIT_INVALID=CommandExitCode::Invalid->value;
 
     /**
      * 应用
@@ -724,7 +726,7 @@ final class Console {
      * @param int $code 退出码
      * @return int
      */
-    private function renderException(Throwable $e,int $code=1): int {
+    private function renderException(Throwable $e,int $code=self::EXIT_FAILURE): int {
         $this->output->error('[ERROR] '.$e->getMessage());
         if($this->verbose) {
             $this->output->error('异常(Exception): '.$e::class);

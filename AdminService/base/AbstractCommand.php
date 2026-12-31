@@ -9,7 +9,7 @@ use base\Console\OutputInterface;
  * 命令行命令基类
  *
  * - 子类只需实现 `name()`、`description()` 与 `execute()`
- * - 退出码语义: `SUCCESS=0`、`FAILURE=1`、`INVALID=2`
+ * - 退出码语义: `SUCCESS=0`、`FAILURE=1`、`INVALID=2`, 数值与 `CommandExitCode` 枚举一致
  *
  * @access public
  * @package base
@@ -20,17 +20,17 @@ abstract class AbstractCommand implements CommandInterface {
     /**
      * 成功
      */
-    public const SUCCESS=0;
+    public const SUCCESS=CommandExitCode::Success->value;
 
     /**
      * 执行失败
      */
-    public const FAILURE=1;
+    public const FAILURE=CommandExitCode::Failure->value;
 
     /**
      * 参数或命令无效
      */
-    public const INVALID=2;
+    public const INVALID=CommandExitCode::Invalid->value;
 
     /**
      * 命令别名

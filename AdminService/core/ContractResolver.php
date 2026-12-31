@@ -43,10 +43,16 @@ final class ContractResolver {
     private ?Closure $instance_finder=null;
 
     /**
-     * 扫描满足条件的已登记实例的回调(签名: callable(object):bool => object|null)
-     * @var (Closure(callable(object):bool):?object)|null
+     * 扫描满足条件的已登记实例的回调(签名: (callable(object):bool, list<string>): ?object)
+     * @var (Closure(callable(object):bool,list<string>):?object)|null
      */
     private ?Closure $matching_instance_finder=null;
+
+    /**
+     * 校验候选实例是否可用于本次查询的回调(签名: (object, list<string>): bool)
+     * @var (Closure(object,list<string>):bool)|null
+     */
+    private ?Closure $instance_acceptor=null;
 
     /**
      * 按名称构建工厂绑定的回调(签名: (string $name, ?string $key): ?object)
@@ -90,11 +96,22 @@ final class ContractResolver {
      * 设置满足条件的实例扫描回调
      *
      * @access public
-     * @param callable(callable(object):bool):?object $finder 回调(接收判定回调, 返回首个满足条件的已登记实例)
+     * @param callable(callable(object):bool,list<string>):?object $finder 回调(接收判定回调与查询契约名, 返回首个满足条件的已登记实例)
      * @return void
      */
     public function setMatchingInstanceFinder(callable $finder): void {
         $this->matching_instance_finder=$finder(...);
+    }
+
+    /**
+     * 设置候选实例校验回调
+     *
+     * @access public
+     * @param callable(object,list<string>):bool $acceptor 回调(接收候选实例与查询契约名, 返回是否可复用)
+     * @return void
+     */
+    public function setInstanceAcceptor(callable $acceptor): void {
+        $this->instance_acceptor=$acceptor(...);
     }
 
     /**
@@ -117,7 +134,7 @@ final class ContractResolver {
      * - 已登记的实例优先, 找不到才走闭包工厂或已登记实现; 类查找由调用方负责
      *
      * @access public
-     * @param array<string> $types 类型列表
+     * @param list<string> $types 类型列表
      * @param string|null $key 执行流标识(null = 当前执行流)
      * @return object|null
      */
@@ -132,11 +149,11 @@ final class ContractResolver {
                 continue;
             }
             $bound=$this->findInstance($type);
-            if($bound!==null)
+            if($bound!==null&&$this->acceptsInstance($bound,array($type)))
                 return $bound;
             $real=$this->resolve($type);
             $bound=$this->findInstance($real);
-            if($bound!==null)
+            if($bound!==null&&$this->acceptsInstance($bound,array($type)))
                 return $bound;
             // 闭包工厂绑定优先于自动实现类查找; 已登记实例仍优先
             $built=$this->buildFactory($real,$key);
@@ -174,7 +191,9 @@ final class ContractResolver {
         $lookup=array_values(array_unique($lookup));
         foreach($lookup as $name) {
             $bound=$this->findInstance($name);
-            if($bound!==null&&$this->isInstanceOfAll($bound,$declared))
+            if($bound!==null
+                &&$this->isInstanceOfAll($bound,$declared)
+                &&$this->acceptsInstance($bound,$declared))
                 return $bound;
         }
         $bound=$this->findBoundIntersection($declared);
@@ -193,7 +212,7 @@ final class ContractResolver {
      *
      * @access private
      * @param object $object 对象
-     * @param array<string> $names 类型名列表
+     * @param list<string> $names 类型名列表
      * @return bool
      */
     private function isInstanceOfAll(object $object,array $names): bool {
@@ -208,13 +227,13 @@ final class ContractResolver {
      * 查找容器中满足全部类型约束的已登记实例
      *
      * @access private
-     * @param array<string> $names 类型名列表
+     * @param list<string> $names 类型名列表
      * @return object|null
      */
     private function findBoundIntersection(array $names): ?object {
         return $this->findMatchingInstance(function(object $object) use($names): bool {
             return $this->isInstanceOfAll($object,$names);
-        });
+        },$names);
     }
 
     /**
@@ -264,7 +283,7 @@ final class ContractResolver {
     public function findBoundImplementation(string $interface): ?object {
         return $this->findMatchingInstance(function(object $object) use($interface): bool {
             return $object instanceof $interface;
-        });
+        },array($interface));
     }
 
     /**
@@ -285,12 +304,27 @@ final class ContractResolver {
      *
      * @access private
      * @param callable(object):bool $predicate 判定回调
+     * @param list<string> $contracts 本次查询的契约名
      * @return object|null
      */
-    private function findMatchingInstance(callable $predicate): ?object {
+    private function findMatchingInstance(callable $predicate,array $contracts): ?object {
         if($this->matching_instance_finder===null)
             return null;
-        return ($this->matching_instance_finder)($predicate);
+        return ($this->matching_instance_finder)($predicate,$contracts);
+    }
+
+    /**
+     * 判断候选实例是否可用于本次查询
+     *
+     * @access private
+     * @param object $object 候选实例
+     * @param list<string> $contracts 本次查询的契约名
+     * @return bool
+     */
+    private function acceptsInstance(object $object,array $contracts): bool {
+        if($this->instance_acceptor===null)
+            return true;
+        return ($this->instance_acceptor)($object,$contracts);
     }
 
     /**

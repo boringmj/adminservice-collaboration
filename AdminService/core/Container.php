@@ -29,13 +29,14 @@ use function is_int;
 use function is_object;
 use function is_string;
 use function preg_match;
+use function spl_object_id;
 
 /**
  * 容器实现
  *
  * - 实例表按容器隔离; 请求级容器由 `fork()` 派生, 实例查找会回落父容器
- * - 绑定 / 别名 / 单例表 / 闭包工厂表及缓存标记在 `fork()` 时复制, 之后父容器的变更不回溯; 已登记的实例对象仍共享
- * - 反射缓存由派生容器共享; 内核组件以回调方式取得解析能力, 不反向依赖容器
+ * - 绑定 / 别名 / 单例表 / 闭包工厂表及缓存标记在 `fork()` 时复制, 之后父容器的变更不回溯; 显式登记的实例对象仍共享
+ * - 闭包工厂缓存只在所属容器内生效, 子容器不回退祖先缓存; 反射缓存由派生容器共享; 内核组件以回调方式取得解析能力, 不反向依赖容器
  *
  * @access public
  * @package AdminService
@@ -206,8 +207,11 @@ final class Container implements \base\Container {
         $this->contracts->setInstanceFinder(function(string $name): ?object {
             return $this->findInstance($name);
         });
-        $this->contracts->setMatchingInstanceFinder(function(callable $predicate): ?object {
-            return $this->findFirstInstance($predicate);
+        $this->contracts->setMatchingInstanceFinder(function(callable $predicate,array $contracts): ?object {
+            return $this->findFirstInstance($predicate,$contracts);
+        });
+        $this->contracts->setInstanceAcceptor(function(object $object,array $contracts): bool {
+            return $this->acceptsBindingConstraints($object,$contracts);
         });
         $this->contracts->setFactoryBuilder(function(string $name,?string $key): ?object {
             if(!isset($this->factory_container[$name]))
@@ -467,18 +471,21 @@ final class Container implements \base\Container {
      * - 请求级容器因此能看到应用级登记的对象(如配置、日志、数据库);`instance()` 只写自身
      * - 不把父容器的实例复制到自身: 父容器换实例后请求级容器立刻看到新的
      * - 子容器本地重新绑定同名服务后, 本地绑定优先于父容器旧实例
+     * - 当前容器绑定表约束候选实例; 祖先非当前容器缓存的闭包实例不回落
      *
      * @access private
      * @param string $name 名称(类名 / 接口名 / 别名, 需已是真实类名或原名)
      * @return object|null
      */
     private function findInstance(string $name): ?object {
-        if(isset($this->container[$name]))
+        if(isset($this->container[$name])
+            &&$this->acceptsBindingConstraints($this->container[$name],array($name)))
             return $this->container[$name];
         if($this->parent!==null
             &&!isset($this->local_bindings[$name])) {
             $instance=$this->parent->findInstance($name);
-            if($instance!==null)
+            if($instance!==null
+                &&$this->acceptsBindingConstraints($instance,array($name)))
                 return $instance;
         }
         return null;
@@ -487,18 +494,130 @@ final class Container implements \base\Container {
     /**
      * 查找首个满足条件的已登记实例(先自身, 再父容器)
      *
+     * - 当前容器绑定表涉及的查询契约按目标类或闭包缓存过滤祖先与旧自动实例
+     * - 当前容器显式 `instance()` 登记实例不受约束; 祖先显式实例仍按绑定约束过滤
+     *
      * @access private
      * @param callable(object):bool $predicate 判定回调
+     * @param list<string> $contracts 本次查询的契约名
      * @return object|null
      */
-    private function findFirstInstance(callable $predicate): ?object {
-        foreach($this->container as $object) {
-            if($predicate($object))
-                return $object;
+    private function findFirstInstance(callable $predicate,array $contracts=array()): ?object {
+        $constraints=$this->bindingConstraints($contracts);
+        $explicit=$constraints===array()?array():$this->explicitInstanceIds();
+        for($container=$this;$container!==null;$container=$container->parent) {
+            foreach($container->container as $object) {
+                if(!$predicate($object))
+                    continue;
+                if($constraints===array()
+                    ||($container===$this&&isset($explicit[spl_object_id($object)]))
+                    ||$this->matchesBindingConstraints($object,$constraints))
+                    return $object;
+            }
         }
-        if($this->parent!==null)
-            return $this->parent->findFirstInstance($predicate);
         return null;
+    }
+
+    /**
+     * 判断按名称找到的候选实例是否符合当前容器的绑定约束
+     *
+     * - 当前容器显式 `instance()` 登记的实例保持优先
+     *
+     * @access private
+     * @param object $object 候选实例
+     * @param list<string> $contracts 本次查询的契约名
+     * @return bool
+     */
+    private function acceptsBindingConstraints(object $object,array $contracts): bool {
+        $constraints=$this->bindingConstraints($contracts);
+        if($constraints===array())
+            return true;
+        if(isset($this->explicitInstanceIds()[spl_object_id($object)]))
+            return true;
+        return $this->matchesBindingConstraints($object,$constraints);
+    }
+
+    /**
+     * 收集本次查询契约在当前容器绑定表中的约束
+     *
+     * - 别名链或类绑定解析到不同目标类时, 候选实例须满足目标类
+     * - 当前容器或解析后目标名存在闭包绑定时, 只接受当前容器已缓存的工厂结果
+     * - 无绑定的契约不产生约束
+     *
+     * @access private
+     * @param list<string> $contracts 本次查询的契约名
+     * @return array<string,class-string|null> 契约名 → 绑定目标类( null 表示闭包绑定)
+     */
+    private function bindingConstraints(array $contracts): array {
+        $constraints=array();
+        foreach($contracts as $name) {
+            if($name===''||$name==='NULL'||$name==='mixed')
+                continue;
+            $target=$this->resolve($name);
+            if(isset($this->factory_container[$name])||isset($this->factory_container[$target])) {
+                $constraints[$name]=null;
+                continue;
+            }
+            if($target!==$name&&(class_exists($target)||interface_exists($target)))
+                $constraints[$name]=$target;
+        }
+        return $constraints;
+    }
+
+    /**
+     * 判断候选实例是否满足绑定约束
+     *
+     * @access private
+     * @param object $object 候选实例
+     * @param array<string,class-string|null> $constraints 契约名 → 绑定目标类( null 表示闭包绑定)
+     * @return bool
+     */
+    private function matchesBindingConstraints(object $object,array $constraints): bool {
+        foreach($constraints as $name=>$target) {
+            if($target===null) {
+                if(!$this->isCurrentFactoryInstance($object,$name))
+                    return false;
+            } elseif(!$object instanceof $target)
+                return false;
+        }
+        return true;
+    }
+
+    /**
+     * 判断对象是否为当前容器对指定契约的闭包绑定缓存
+     *
+     * @access private
+     * @param object $object 候选实例
+     * @param string $name 契约名
+     * @return bool
+     */
+    private function isCurrentFactoryInstance(object $object,string $name): bool {
+        $resolved=$this->resolve($name);
+        foreach(array($name,$resolved) as $factory_name) {
+            if(!isset($this->factory_container[$factory_name]))
+                continue;
+            if(isset($this->container[$factory_name])&&$this->container[$factory_name]===$object)
+                return true;
+            $class=$this->factory_singleton_class[$factory_name]??null;
+            if($class!==null&&isset($this->container[$class])&&$this->container[$class]===$object)
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * 当前容器中非自动解析登记的实例标识集合(含容器自身登记)
+     *
+     * @access private
+     * @return array<int,true>
+     */
+    private function explicitInstanceIds(): array {
+        $ids=array();
+        foreach($this->container as $name=>$object) {
+            if(!isset($this->resolved_container[$name]))
+                $ids[spl_object_id($object)]=true;
+        }
+        return $ids;
     }
 
     /**
@@ -657,7 +776,7 @@ final class Container implements \base\Container {
      * - **复制一份**: 绑定表 / 别名表 / 单例表 / 闭包工厂表及缓存标记; 已登记的实例对象不复制;
      *   之后父容器的 `bind()` / `alias()` / `singleton()` / `factory()` 不会回溯到已有子容器
      * - **共享**: 反射缓存(同一对象, 不随子容器销毁)
-     * - **不共享**: 实例表(请求级容器读写自己的, 不污染应用级)
+     * - **不共享**: 实例表与闭包工厂缓存(请求级容器读写自己的, 不污染应用级); 子容器首次解析闭包绑定时构建自身缓存
      * - 父容器已登记实例可被子容器读取; 子容器本地重新绑定同名服务后, 本地绑定优先
      * - 内核组件按子容器重新装配(它们的回调必须指向子容器, 否则实例会注册到父容器)
      *
@@ -855,7 +974,7 @@ final class Container implements \base\Container {
      *
      * - 只写当前容器的绑定表; 子类 / 实现类查找由 `ClassFinder` 在解析实例时完成
      * - 字符串实现类: 支持嵌套绑定; 解析结果按**真实类名**复用(同一实现只构建一次)
-     * - 闭包工厂: 首次解析后缓存, 后续 `get()` / `make()` 复用; `fresh()` 重新调用并替换
+     * - 闭包工厂: 首次解析后缓存, 后续 `get()` / `make()` 复用; `fresh()` 重新调用并替换; 缓存按容器隔离
      * - 瞬态闭包请使用 `factory()`
      * - 重新绑定时清理该名称下由旧绑定产生的自动缓存; 显式 `instance()` 仍优先
      *
@@ -921,8 +1040,8 @@ final class Container implements \base\Container {
      *
      * - `bind()` 只保证"按真实类名复用";`singleton()` 额外把抽象名也指向该实例
      * - **懒解析**:首次解析(经抽象名或实现类名)时登记, 不在绑定时构建
-     * - 闭包工厂: 首次 `get()` / `make()` 调用后缓存, 抽象名与返回对象的实际实现类名指向同一实例;
-     *   `fresh()` 重新调用并替换
+     * - 闭包工厂: 首次 `get()` / `make()` 调用后缓存, 抽象名与返回对象的实际实现类名在同一容器内指向同一实例;
+     *   `fresh()` 重新调用并替换; 缓存按容器隔离
      *
      * @access public
      * @param string $abstract 抽象类或接口名

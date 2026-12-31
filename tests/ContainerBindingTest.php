@@ -378,6 +378,270 @@ class ContainerBindingTest extends TestCase {
         $this->assertSame($marker,$grandchild->get('marker'));
     }
 
+    /**
+     * 测试子容器本地绑定优先于父容器已登记的交叉类型旧实例
+     *
+     * @return void
+     */
+    public function testLocalBindOverridesParentInstanceForIntersection(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalOldBoth::class,$old);
+        $child=$parent->fork();
+        $child->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+        $this->assertSame($old,$parent->make(RegressionLocalIntersectionConsumer::class)->service);
+    }
+
+    /**
+     * 测试父容器按另一成员接口登记的旧实例同样让位于子容器本地绑定
+     *
+     * @return void
+     */
+    public function testLocalBindOverridesParentInstanceRegisteredByOtherMember(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalSecondInterface::class,$old);
+        $child=$parent->fork();
+        $child->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+    }
+
+    /**
+     * 测试子容器本地工厂绑定优先于父容器已登记的交叉类型旧实例
+     *
+     * @return void
+     */
+    public function testLocalFactoryOverridesParentInstanceForIntersection(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalOldBoth::class,$old);
+        $child=$parent->fork();
+        $built=0;
+        $child->factory(RegressionLocalFirstInterface::class,function() use(&$built): object {
+            $built++;
+            return new RegressionLocalNewBoth();
+        });
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+        $this->assertSame(1,$built);
+    }
+
+    /**
+     * 测试同一容器重新绑定后交叉类型注入不复用重新绑定前的自动实例
+     *
+     * @return void
+     */
+    public function testLocalRebindIgnoresOldResolvedInstanceForIntersection(): void {
+        $container=new Container();
+        $container->bind(RegressionLocalFirstInterface::class,RegressionLocalOldBoth::class);
+        $old=$container->make(RegressionLocalFirstInterface::class);
+        $container->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $service=$container->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+    }
+
+    /**
+     * 测试多层派生容器继承绑定表后仍按绑定目标过滤祖先旧实例
+     *
+     * @return void
+     */
+    public function testGrandchildInheritsBindingTargetForIntersection(): void {
+        $root=new Container();
+        $old=new RegressionLocalOldBoth();
+        $root->instance(RegressionLocalOldBoth::class,$old);
+        $child=$root->fork();
+        $child->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $grandchild=$child->fork();
+        $service=$grandchild->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+    }
+
+    /**
+     * 测试 fork 前父容器重绑后, 子容器使用派生时绑定目标过滤残留旧实例
+     *
+     * @return void
+     */
+    public function testForkAfterParentRebindFiltersOldInstanceForIntersection(): void {
+        $parent=new Container();
+        $parent->bind(RegressionLocalFirstInterface::class,RegressionLocalOldBoth::class);
+        $old=$parent->make(RegressionLocalFirstInterface::class);
+        $parent->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $child=$parent->fork();
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+    }
+
+    /**
+     * 测试 fork 后父容器重绑不改变子容器的绑定目标
+     *
+     * @return void
+     */
+    public function testForkBeforeParentRebindKeepsForkBindingTarget(): void {
+        $parent=new Container();
+        $parent->bind(RegressionLocalFirstInterface::class,RegressionLocalOldBoth::class);
+        $child=$parent->fork();
+        $parent->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $parent->make(RegressionLocalFirstInterface::class);
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalOldBoth::class,$service);
+    }
+
+    /**
+     * 测试别名链解析到的绑定目标同样约束祖先旧实例
+     *
+     * @return void
+     */
+    public function testAliasBindingTargetFiltersParentInstanceForIntersection(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalOldBoth::class,$old);
+        $child=$parent->fork();
+        $child->alias(RegressionLocalFirstInterface::class,RegressionLocalAliasInterface::class);
+        $child->bind(RegressionLocalAliasInterface::class,RegressionLocalNewBoth::class);
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+    }
+
+    /**
+     * 测试别名链解析到的闭包绑定不复用祖先旧实例
+     *
+     * @return void
+     */
+    public function testAliasFactoryTargetOverridesParentInstanceForIntersection(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalOldBoth::class,$old);
+        $child=$parent->fork();
+        $child->alias(RegressionLocalFirstInterface::class,RegressionLocalAliasInterface::class);
+        $built=0;
+        $child->factory(RegressionLocalAliasInterface::class,function() use(&$built): object {
+            $built++;
+            return new RegressionLocalNewBoth();
+        });
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+        $this->assertSame(1,$built);
+    }
+
+    /**
+     * 测试继承的闭包绑定在子容器构建并缓存自身实例
+     *
+     * @return void
+     */
+    public function testInheritedClosureBindingBuildsChildInstance(): void {
+        $parent=new Container();
+        $count=0;
+        $parent->bind(RegressionLocalFirstInterface::class,function() use(&$count): object {
+            $count++;
+            return new RegressionLocalNewBoth();
+        });
+        $parent_service=$parent->make(RegressionLocalFirstInterface::class);
+        $child=$parent->fork();
+        $this->assertTrue($child->has(RegressionLocalFirstInterface::class));
+        $this->assertFalse($child->hasInstance(RegressionLocalFirstInterface::class));
+        $child_service=$child->make(RegressionLocalFirstInterface::class);
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$child_service);
+        $this->assertNotSame($parent_service,$child_service);
+        $this->assertTrue($child->hasInstance(RegressionLocalFirstInterface::class));
+        $this->assertSame($parent_service,$parent->make(RegressionLocalFirstInterface::class));
+        $this->assertSame($child_service,$child->make(RegressionLocalFirstInterface::class));
+        $this->assertSame(2,$count);
+    }
+
+    /**
+     * 测试子容器本地单例绑定优先于父容器已登记的交叉类型旧实例
+     *
+     * @return void
+     */
+    public function testLocalSingletonOverridesParentInstanceForIntersection(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalOldBoth::class,$old);
+        $child=$parent->fork();
+        $child->singleton(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+        $this->assertNotSame($old,$service);
+        $this->assertSame($service,$child->make(RegressionLocalFirstInterface::class));
+    }
+
+    /**
+     * 测试抽象类契约的本地绑定优先于父容器旧实现实例
+     *
+     * @return void
+     */
+    public function testLocalAbstractContractBindingOverridesParentInstance(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldAbstract();
+        $parent->instance(RegressionLocalOldAbstract::class,$old);
+        $child=$parent->fork();
+        $child->bind(RegressionLocalAbstractBase::class,RegressionLocalNewAbstract::class);
+        $service=$child->make(RegressionLocalAbstractConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewAbstract::class,$service);
+        $this->assertNotSame($old,$service);
+    }
+
+    /**
+     * 测试 reset() 后本地绑定约束仍过滤祖先旧实例
+     *
+     * @return void
+     */
+    public function testResetKeepsLocalBindingConstraints(): void {
+        $parent=new Container();
+        $old=new RegressionLocalOldBoth();
+        $parent->instance(RegressionLocalOldBoth::class,$old);
+        $child=$parent->fork();
+        $child->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $first=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $child->reset();
+        $second=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$first);
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$second);
+        $this->assertNotSame($old,$second);
+        $this->assertNotSame($first,$second);
+    }
+
+    /**
+     * 测试当前容器显式登记实例仍优先于本地绑定目标
+     *
+     * @return void
+     */
+    public function testLocalExplicitInstanceRemainsPriorityOverBinding(): void {
+        $container=new Container();
+        $container->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $explicit=new RegressionLocalOldBoth();
+        $container->instance(RegressionLocalFirstInterface::class,$explicit);
+        $service=$container->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertSame($explicit,$service);
+    }
+
+    /**
+     * 测试本地绑定约束不影响无关祖先服务
+     *
+     * @return void
+     */
+    public function testLocalBindingKeepsUnrelatedAncestorInstanceVisible(): void {
+        $parent=new Container();
+        $shared=new ConcreteService();
+        $parent->instance(ConcreteService::class,$shared);
+        $child=$parent->fork();
+        $child->bind(RegressionLocalFirstInterface::class,RegressionLocalNewBoth::class);
+        $this->assertSame($shared,$child->make(ConcreteService::class));
+        $service=$child->make(RegressionLocalIntersectionConsumer::class)->service;
+        $this->assertInstanceOf(RegressionLocalNewBoth::class,$service);
+    }
+
 }
 
 /**
@@ -551,4 +815,68 @@ class RegressionParentPrivate {
  * 父类私有属性注入子类
  */
 final class RegressionChildPrivate extends RegressionParentPrivate {
+}
+
+/**
+ * 本地绑定与交叉类型扫描用例: 第一个成员接口
+ */
+interface RegressionLocalFirstInterface {
+}
+
+/**
+ * 本地绑定与交叉类型扫描用例: 第二个成员接口
+ */
+interface RegressionLocalSecondInterface {
+}
+
+/**
+ * 登记在父容器或重新绑定前的旧实现
+ */
+final class RegressionLocalOldBoth implements RegressionLocalFirstInterface,RegressionLocalSecondInterface {
+}
+
+/**
+ * 子容器本地绑定使用的新实现
+ */
+final class RegressionLocalNewBoth implements RegressionLocalFirstInterface,RegressionLocalSecondInterface,RegressionLocalAliasInterface {
+}
+
+/**
+ * 交叉类型注入消费者
+ */
+final class RegressionLocalIntersectionConsumer {
+    public function __construct(public RegressionLocalFirstInterface&RegressionLocalSecondInterface $service) {
+    }
+}
+
+/**
+ * 本地绑定与交叉类型扫描用例: 别名链中间契约
+ */
+interface RegressionLocalAliasInterface {
+}
+
+/**
+ * 抽象类契约的公共基类
+ */
+abstract class RegressionLocalAbstractBase {
+}
+
+/**
+ * 抽象类契约的旧实现
+ */
+final class RegressionLocalOldAbstract extends RegressionLocalAbstractBase {
+}
+
+/**
+ * 抽象类契约的新实现
+ */
+final class RegressionLocalNewAbstract extends RegressionLocalAbstractBase {
+}
+
+/**
+ * 抽象类契约注入消费者
+ */
+final class RegressionLocalAbstractConsumer {
+    public function __construct(public RegressionLocalAbstractBase $service) {
+    }
 }

@@ -678,20 +678,18 @@ final class Autowire implements AutowireInterface {
             }
             if($explicit_class!==null) {
                 $explicit_class=$this->resolveClass($explicit_class);
-                if(!empty($type_array)) {
-                    if(TypeExpression::matchesClass($explicit_class,$type_array)) {
-                        // 直接注入并跳出循环
-                        return $non_shared
-                            ?$this->nonSharedValue(array($explicit_class),$parameter,$ref)
-                            :$this->resolveInstance($explicit_class,false,$flags);
-                    }
-                    // 显式指定的类与声明类型不兼容: 不能静默改注入另一个实现
-                    throw new AutowireException(
-                        'Explicit class "'.$explicit_class.'" is not compatible with parameter "'.
-                        $parameter->getName().'" of class "'.$ref->getName().'".',
+                if($type!==null) {
+                    // 仅含内置类型的声明也要校验; 未声明类型才直接放行
+                    $declared_types=$this->resolveRelativeTypes(
+                        $this->reflectionTypeToArray($type,true),
+                        $this->declaringClassFor($parameter,$ref)
                     );
+                    if(!TypeExpression::matchesClass($explicit_class,$declared_types))
+                        throw new AutowireException(
+                            'Explicit class "'.$explicit_class.'" is not compatible with parameter "'.
+                            $parameter->getName().'" of class "'.$ref->getName().'".',
+                        );
                 }
-                // 未声明类型: 使用显式类
                 return $non_shared
                     ?$this->nonSharedValue(array($explicit_class),$parameter,$ref)
                     :$this->resolveInstance($explicit_class,false,$flags);

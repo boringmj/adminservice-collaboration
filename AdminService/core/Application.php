@@ -355,29 +355,29 @@ final class Application {
             $this->container->deferMetadataFlush();
         // 请求开始时复制一份应用级配置: 请求内 setValue 只修改副本, 不泄漏到后续请求
         $repository=$this->applicationConfig();
-        if($repository!==null) {
-            $request_config=$repository->fork();
-            // 请求配置只登记到请求容器, 不切换共享元数据缓存的配置;
-            // 否则每请求都会清空应用级类元数据, 并把请求级 cache.path/debug 带入后续请求
-            if($container instanceof Container)
-                $container->instanceWithoutMetadata(Repository::class,$request_config);
-            else
-                $container->instance(Repository::class,$request_config);
-        }
+        $request_config=$repository->fork();
+        // 请求配置只登记到请求容器, 不切换共享元数据缓存的配置;
+        // 否则每请求都会清空应用级类元数据, 并把请求级 cache.path/debug 带入后续请求
+        if($container instanceof Container)
+            $container->instanceWithoutMetadata(Repository::class,$request_config);
+        else
+            $container->instance(Repository::class,$request_config);
         App::setInstance($container);
         // 以下几步不抛异常; 放在 try 之前, 避免请求装配失败时泄漏作用域与错误状态
         $request_scope='request:'.spl_object_id($container);
         $previous_scope=BaseDb::setRequestScope($request_scope);
         Error::beginRequest($container);
+        $context=new RequestContext($container,config:$request_config);
         $completed=false;
         try {
-            $context=$this->bootRequest($container,$request_seed);
-            $this->request_context=$context;
-            $this->last_request_context=$context;
-            Error::setRequestContext($context);
+            // 装配阶段即进入请求上下文: 请求 / 响应 / 会话构造期间门面读到内层容器与请求配置
             $result=ContextStorage::run(
                 $context,
-                function() use ($callback,$container): mixed {
+                function() use ($callback,$container,$request_seed,$context): mixed {
+                    $context=$this->bootRequest($context,$container,$request_seed);
+                    $this->request_context=$context;
+                    $this->last_request_context=$context;
+                    Error::setRequestContext($context);
                     try {
                         return $callback($container);
                     } finally {
@@ -613,12 +613,13 @@ final class Application {
      * - 会话: 未开启原生会话时用内存驱动;`session.start` 为真时调用驱动的 `init()`
      *
      * @access private
+     * @param RequestContext $context 装配中的请求上下文
      * @param ContainerContract $container 请求级容器
      * @param Request|callable|null $request_seed 请求对象种子或工厂(null = 使用共享种子)
      * @return RequestContext
      * @throws Exception
      */
-    private function bootRequest(ContainerContract $container,Request|callable|null $request_seed=null): RequestContext {
+    private function bootRequest(RequestContext $context,ContainerContract $container,Request|callable|null $request_seed=null): RequestContext {
         // 请求配置以请求容器本地副本为准; 未注入时回退应用级配置
         $config=$this->hasLocalInstance($container,Repository::class)
             ?$container->get(Repository::class)
@@ -666,13 +667,7 @@ final class Application {
         $cache=new RequestCache();
         $container->instance(RequestCache::class,$cache);
         $container->instance(RequestCacheInterface::class,$cache);
-        $context=new RequestContext(
-            $container,
-            $request,
-            $response,
-            $session,
-            $config
-        );
+        $context->complete($request,$response,$session);
         $container->instance(RequestContext::class,$context);
         return $context;
     }

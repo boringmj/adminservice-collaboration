@@ -9,6 +9,7 @@ use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function strlen;
+use function strpos;
 use function substr;
 use function substr_count;
 use function trim;
@@ -45,6 +46,7 @@ final class Lexer {
             $start=$match[0][1];
             if($start>$offset) {
                 $text=substr($source,$offset,$start-$offset);
+                $this->assertClosed($text,$label,$line);
                 $tokens[]=array('type'=>'text','value'=>$text,'raw'=>false,'line'=>$line);
                 $line+=substr_count($text,"\n");
             }
@@ -62,9 +64,30 @@ final class Lexer {
             $line+=substr_count($match[0][0],"\n");
             $offset=$start+strlen($match[0][0]);
         }
-        if($offset<strlen($source))
-            $tokens[]=array('type'=>'text','value'=>substr($source,$offset),'raw'=>false,'line'=>$line);
+        if($offset<strlen($source)) {
+            $text=substr($source,$offset);
+            $this->assertClosed($text,$label,$line);
+            $tokens[]=array('type'=>'text','value'=>$text,'raw'=>false,'line'=>$line);
+        }
         return $this->cleanStandaloneTokens($tokens);
+    }
+
+    /**
+     * 拒绝文本片段中残留的未闭合开定界符
+     *
+     * @access private
+     * @param string $text 文本片段
+     * @param string $label 模板标识
+     * @param int $line 文本片段起始行号
+     * @return void
+     * @throws Exception 标签未闭合
+     */
+    private function assertClosed(string $text,string $label,int $line): void {
+        $position=strpos($text,'{{');
+        if($position===false)
+            return;
+        $line+=substr_count(substr($text,0,$position),"\n");
+        throw new Exception('Template syntax error: unclosed tag in '.$label.' line '.$line);
     }
 
     /**

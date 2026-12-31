@@ -16,6 +16,7 @@ use function fclose;
 use function file_get_contents;
 use function fopen;
 use function fwrite;
+use function is_array;
 use function is_dir;
 use function is_file;
 use function json_decode;
@@ -142,7 +143,7 @@ final class File {
                 'file_path'=>$this->file_path
             ));
         $data=json_decode($data,true);
-        if($data===null)
+        if(!is_array($data))
             throw new Exception("File decode failed: $this->file_path, please check the file content.",self::ERROR_DECODE_FAILED,array(
                 'file_path'=>$this->file_path
             ));

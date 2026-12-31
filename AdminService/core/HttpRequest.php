@@ -261,17 +261,12 @@ final class HttpRequest extends Request {
             elseif(preg_match('/^\d+$/',$input)===1)
                 $input=(int)$input;
         }
-        switch($input) {
-            case self::GET_PARAM:
-                $this->query->batchSet($this->input->all());
-                break;
-            case self::POST_PARAM:
-                $this->post->batchSet($this->input->all());
-                break;
-            case self::COOKIE_PARAM:
-                $this->cookie->batchSet($this->input->all());
-                break;
-        }
+        if($input===self::GET_PARAM)
+            $this->query->batchSet($this->input->all());
+        elseif($input===self::POST_PARAM)
+            $this->post->batchSet($this->input->all());
+        elseif($input===self::COOKIE_PARAM)
+            $this->cookie->batchSet($this->input->all());
     }
 
     /**
@@ -760,7 +755,7 @@ final class HttpRequest extends Request {
     public function file(?string $name=null): UploadFilesForm|UploadFiles {
         if($name===null) return $this->fileForm();
         $files=$this->fileForm()->getFilesByField($name);
-        if($files===null) return $this->fileForm()->buildEmpty();
+        if($files===null) return $this->fileForm()->buildEmptyFiles();
         return $files;
     }
 

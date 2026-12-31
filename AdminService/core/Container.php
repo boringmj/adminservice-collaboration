@@ -70,7 +70,7 @@ final class Container implements \base\Container {
      *
      * - 键为 `base\ExecutionFlow::key()`, 值是该执行流本轮根构建触碰过的键及其旧状态(每键只记一次)
      * - 根构建失败时只回滚日志内的键; 并发执行流各自登记的实例互不受回滚影响
-     * - 表名与实例属性一一对应: container / resolved_container / factory_singleton_class
+     * - 表名与实例属性一一对应: container / resolved_container / factory_singleton_class / factory_cache_entries
      *
      * @var array<string,array<string,array<string,array{exists:bool,value:mixed}>>>
      */
@@ -128,6 +128,15 @@ final class Container implements \base\Container {
      * @var array<string,true>
      */
     private array $factory_cached=array();
+
+    /**
+     * 由闭包工厂缓存写入实例表的条目(实例表键名 → true)
+     *
+     * - 子容器不回落祖先的这些条目; 显式 `instance()` 或类路径覆盖后清除
+     * - 不随 `fork()` 复制: 子容器只标记自身缓存的闭包实例
+     * @var array<string,true>
+     */
+    private array $factory_cache_entries=array();
 
     /**
      * 单例闭包标记(抽象名 → true)
@@ -472,18 +481,21 @@ final class Container implements \base\Container {
      * - 不把父容器的实例复制到自身: 父容器换实例后请求级容器立刻看到新的
      * - 子容器本地重新绑定同名服务后, 本地绑定优先于父容器旧实例
      * - 当前容器绑定表约束候选实例; 祖先非当前容器缓存的闭包实例不回落
+     * - 祖先闭包工厂缓存对象(含单例的实际实现类映射)不向子容器回落
      *
      * @access private
      * @param string $name 名称(类名 / 接口名 / 别名, 需已是真实类名或原名)
+     * @param bool $from_ancestor 是否由子容器发起查找
      * @return object|null
      */
-    private function findInstance(string $name): ?object {
+    private function findInstance(string $name,bool $from_ancestor=false): ?object {
         if(isset($this->container[$name])
-            &&$this->acceptsBindingConstraints($this->container[$name],array($name)))
+            &&$this->acceptsBindingConstraints($this->container[$name],array($name))
+            &&(!$from_ancestor||!$this->isFactoryCacheEntry($name)))
             return $this->container[$name];
         if($this->parent!==null
             &&!isset($this->local_bindings[$name])) {
-            $instance=$this->parent->findInstance($name);
+            $instance=$this->parent->findInstance($name,true);
             if($instance!==null
                 &&$this->acceptsBindingConstraints($instance,array($name)))
                 return $instance;
@@ -492,10 +504,22 @@ final class Container implements \base\Container {
     }
 
     /**
+     * 判断实例表条目是否由本容器的闭包工厂缓存写入
+     *
+     * @access private
+     * @param string $name 实例表键名
+     * @return bool
+     */
+    private function isFactoryCacheEntry(string $name): bool {
+        return isset($this->factory_cache_entries[$name],$this->container[$name]);
+    }
+
+    /**
      * 查找首个满足条件的已登记实例(先自身, 再父容器)
      *
      * - 当前容器绑定表涉及的查询契约按目标类或闭包缓存过滤祖先与旧自动实例
      * - 当前容器显式 `instance()` 登记实例不受约束; 祖先显式实例仍按绑定约束过滤
+     * - 祖先闭包工厂缓存对象不参与子容器的类型扫描
      *
      * @access private
      * @param callable(object):bool $predicate 判定回调
@@ -506,7 +530,9 @@ final class Container implements \base\Container {
         $constraints=$this->bindingConstraints($contracts);
         $explicit=$constraints===array()?array():$this->explicitInstanceIds();
         for($container=$this;$container!==null;$container=$container->parent) {
-            foreach($container->container as $object) {
+            foreach($container->container as $name=>$object) {
+                if($container!==$this&&$container->isFactoryCacheEntry($name))
+                    continue;
                 if(!$predicate($object))
                     continue;
                 if($constraints===array()
@@ -633,7 +659,7 @@ final class Container implements \base\Container {
     private function clearResolvedInstance(string $name): void {
         if(!isset($this->resolved_container[$name]))
             return;
-        unset($this->container[$name],$this->resolved_container[$name]);
+        unset($this->container[$name],$this->resolved_container[$name],$this->factory_cache_entries[$name]);
     }
 
     /**
@@ -819,6 +845,7 @@ final class Container implements \base\Container {
         $this->container=array();
         $this->resolved_container=array();
         $this->factory_singleton_class=array();
+        $this->factory_cache_entries=array();
         $this->defer_metadata_flush=false;
         $this->container[\base\Container::class]=$this;
         $this->container[static::class]=$this;
@@ -935,9 +962,10 @@ final class Container implements \base\Container {
             $key=ExecutionFlow::key();
             $this->journalOld('container',$real,$key);
             $this->journalOld('resolved_container',$real,$key);
+            $this->journalOld('factory_cache_entries',$real,$key);
         }
         $this->container[$real]=$object;
-        unset($this->resolved_container[$real]);
+        unset($this->resolved_container[$real],$this->factory_cache_entries[$real]);
     }
 
     /**
@@ -1130,10 +1158,13 @@ final class Container implements \base\Container {
      * @param string $key 执行流标识
      * @return void
      */
-    private function registerSingletons(string $real_class,object $instance,string $key): void {
+    private function registerSingletons(string $real_class,object $instance,string $key,bool $from_factory=false): void {
         foreach($this->singleton_container as $abstract=>$concrete) {
-            if($concrete===$real_class)
+            if($concrete===$real_class) {
                 $this->buildSet($abstract,$instance,$key);
+                if($from_factory)
+                    $this->markFactoryCacheEntry($abstract,$key);
+            }
         }
     }
 
@@ -1207,7 +1238,8 @@ final class Container implements \base\Container {
             $this->build_journals[$key]=array(
                 'container'=>array(),
                 'resolved_container'=>array(),
-                'factory_singleton_class'=>array()
+                'factory_singleton_class'=>array(),
+                'factory_cache_entries'=>array()
             );
         try {
             $object=$build($flags,$key);
@@ -1249,7 +1281,8 @@ final class Container implements \base\Container {
         $current=match($table) {
             'container'=>$this->container,
             'resolved_container'=>$this->resolved_container,
-            'factory_singleton_class'=>$this->factory_singleton_class
+            'factory_singleton_class'=>$this->factory_singleton_class,
+            'factory_cache_entries'=>$this->factory_cache_entries
         };
         $journal[$table][$name]=array(
             'exists'=>array_key_exists($name,$current),
@@ -1269,8 +1302,23 @@ final class Container implements \base\Container {
     private function buildSet(string $name,object $object,string $flow): void {
         $this->journalOld('container',$name,$flow);
         $this->journalOld('resolved_container',$name,$flow);
+        $this->journalOld('factory_cache_entries',$name,$flow);
         $this->container[$name]=$object;
         $this->resolved_container[$name]=true;
+        unset($this->factory_cache_entries[$name]);
+    }
+
+    /**
+     * 标记实例表条目来自闭包工厂缓存
+     *
+     * @access private
+     * @param string $name 实例表键名
+     * @param string $flow 执行流标识
+     * @return void
+     */
+    private function markFactoryCacheEntry(string $name,string $flow): void {
+        $this->journalOld('factory_cache_entries',$name,$flow);
+        $this->factory_cache_entries[$name]=true;
     }
 
     /**
@@ -1286,7 +1334,7 @@ final class Container implements \base\Container {
     private function rollbackRootBuild(string $flow): void {
         $journal=$this->build_journals[$flow]??null;
         if($journal!==null) {
-            foreach(array('container','resolved_container','factory_singleton_class') as $table) {
+            foreach(array('container','resolved_container','factory_singleton_class','factory_cache_entries') as $table) {
                 foreach($journal[$table] as $key=>$old) {
                     if($old['exists'])
                         $this->{$table}[$key]=$old['value'];
@@ -1395,11 +1443,13 @@ final class Container implements \base\Container {
         }
         if($cached) {
             $this->buildSet($name,$object,$key);
+            $this->markFactoryCacheEntry($name,$key);
             // bind/singleton 闭包同样要让已配置的“抽象名 → 实现类”单例映射指向该实例
-            $this->registerSingletons($object::class,$object,$key);
+            $this->registerSingletons($object::class,$object,$key,true);
             if($singleton) {
                 // 单例闭包：抽象名与返回对象的实际实现类名指向同一实例
                 $this->buildSet($object::class,$object,$key);
+                $this->markFactoryCacheEntry($object::class,$key);
                 $this->journalOld('factory_singleton_class',$name,$key);
                 $this->factory_singleton_class[$name]=$object::class;
             }

@@ -16,7 +16,9 @@ use base\Dto\RequestDtoInterface;
 use base\Dto\RequestDtoSceneValidationInterface;
 use base\Dto\RequestDtoValidationInterface;
 use BackedEnum;
+use ReflectionClass;
 use ReflectionMethod;
+use ReflectionProperty;
 
 use function array_diff_key;
 use function array_filter;
@@ -617,6 +619,7 @@ final class RequestDtoHydrator {
      *
      * - 默认对象与调用方直接传入的对象没有经过装配, 从属性读取字段后执行规则
      * - 构造函数参数没有对应属性时抛异常, 不静默跳过
+     * - 继承构造函数时属性沿构造函数声明类解析, 覆盖父类私有提升属性
      *
      * @access private
      * @param class-string $class DTO 类名
@@ -629,12 +632,16 @@ final class RequestDtoHydrator {
     private function validateObject(string $class,object $object,string $prefix,int $depth): array {
         $errors=array();
         $reflection=$this->reflections->getClass($class);
+        $constructor=$reflection->getConstructor();
+        // 继承构造函数对应的属性在声明类上; 子类反射看不到父类私有属性
+        $declaring=$constructor===null?$reflection:$constructor->getDeclaringClass();
         $params=$this->metadata->constructorParams($class);
         $needs_validation=is_subclass_of($class,RequestDtoValidationInterface::class);
         $data=array();
         foreach($params as $meta) {
             $name=(string)$meta['name'];
-            if(!$reflection->hasProperty($name)) {
+            $property=self::resolveProperty($declaring,$reflection,$name);
+            if($property===null) {
                 $is_nested=false;
                 foreach((array)($meta['types']??array()) as $type) {
                     if(is_string($type)&&class_exists($type)
@@ -650,7 +657,6 @@ final class RequestDtoHydrator {
                 $data[$name]=null;
                 continue;
             }
-            $property=$reflection->getProperty($name);
             $value=$property->isInitialized($object)?$property->getValue($object):null;
             $data[$name]=$value instanceof AbstractUploadFiles
                 ||$value instanceof AbstractUploadFilesForm
@@ -693,11 +699,11 @@ final class RequestDtoHydrator {
                 $field=(string)$field;
                 if(array_key_exists($field,$data))
                     continue;
-                if(!$reflection->hasProperty($field)) {
+                $property=self::resolveProperty($declaring,$reflection,$field);
+                if($property===null) {
                     $data[$field]=null;
                     continue;
                 }
-                $property=$reflection->getProperty($field);
                 $data[$field]=$property->isInitialized($object)
                     ?self::validationValue($property->getValue($object))
                     :null;
@@ -705,6 +711,49 @@ final class RequestDtoHydrator {
             $this->validate($class,$data,$errors,array(),$prefix);
         }
         return $errors;
+    }
+
+    /**
+     * 解析构造函数参数对应的属性
+     *
+     * - 优先取实际 DTO 类到构造函数声明类之前声明的属性, 子类同名公开属性不被父类私有属性遮蔽
+     * - 子类未声明时沿构造函数声明类及其祖先查找, 覆盖继承构造函数的私有提升属性
+     *
+     * @access private
+     * @param ReflectionClass<object> $declaring 构造函数声明类
+     * @param ReflectionClass<object> $runtime 实际 DTO 类
+     * @param string $name 属性名
+     * @return ReflectionProperty|null
+     */
+    private static function resolveProperty(ReflectionClass $declaring,ReflectionClass $runtime,string $name): ?ReflectionProperty {
+        for($class=$runtime;$class!==false&&$class->getName()!==$declaring->getName();$class=$class->getParentClass()) {
+            $property=self::declaredProperty($class,$name);
+            if($property!==null)
+                return $property;
+        }
+        for($class=$declaring;$class!==false;$class=$class->getParentClass()) {
+            $property=self::declaredProperty($class,$name);
+            if($property!==null)
+                return $property;
+        }
+        return null;
+    }
+
+    /**
+     * 取类自身声明的指定名称属性
+     *
+     * @access private
+     * @param ReflectionClass<object> $class 类反射
+     * @param string $name 属性名
+     * @return ReflectionProperty|null
+     */
+    private static function declaredProperty(ReflectionClass $class,string $name): ?ReflectionProperty {
+        foreach($class->getProperties() as $property) {
+            if($property->getName()===$name
+                &&$property->getDeclaringClass()->getName()===$class->getName())
+                return $property;
+        }
+        return null;
     }
 
     /**

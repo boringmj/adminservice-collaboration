@@ -116,6 +116,18 @@ class UploadFilesForm extends AbstractUploadFilesForm {
     }
 
     /**
+     * 构建空的单字段上传文件集合
+     *
+     * - 空集合不读取上传配置
+     *
+     * @access public
+     * @return UploadFiles
+     */
+    public function buildEmptyFiles(): UploadFiles {
+        return $this->buildFiles('',array(),array());
+    }
+
+    /**
      * 将嵌套上传字段展开为 `name[a][b]` 形式的独立字段
      *
      * @access private

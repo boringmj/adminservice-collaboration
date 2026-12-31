@@ -3,6 +3,7 @@
 namespace AdminService\Cache;
 
 use AdminService\Config\Env;
+use AdminService\exception\ConfigException;
 
 use function chmod;
 use function dirname;
@@ -182,6 +183,7 @@ final class EnvCache {
      * 写入快照
      *
      * - 环境文件不存在或不可读时不写入
+     * - 来源文件在解析后发生变化(解析值与当前内容不一致)时不写入
      * - 写入失败返回 false, 调用方继续使用实时解析结果
      *
      * @access public
@@ -193,6 +195,14 @@ final class EnvCache {
         // 按内容计算来源指纹, 同秒同长度修改仍可被 status 检出
         $content=@file_get_contents($env_file);
         if($content===false)
+            return false;
+        // 来源哈希与快照值必须来自同一份内容: 当前内容解析结果与传入快照不一致说明解析后文件已变化
+        try {
+            $current=new Env($content,$env_file);
+        } catch(ConfigException) {
+            return false;
+        }
+        if($current->all()!==$env->all())
             return false;
         $path=self::path();
         $dir=dirname($path);
@@ -206,7 +216,7 @@ final class EnvCache {
                 'path'=>$env_file,
                 'hash'=>sha1($content)
             ),
-            'values'=>$env->all()
+            'values'=>$current->all()
         );
         $content="<?php\n\nreturn ".var_export($payload,true).";\n";
         $tmp=$dir.'/.envtmp_'.str_replace('.','',uniqid('',true));

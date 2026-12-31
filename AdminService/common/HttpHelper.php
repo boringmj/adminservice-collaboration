@@ -15,6 +15,7 @@ use function curl_init;
 use function curl_setopt;
 use function is_array;
 use function is_numeric;
+use function is_string;
 use function json_encode;
 use function json_last_error_msg;
 use function strcasecmp;
@@ -175,44 +176,60 @@ class HttpHelper {
      * @return self
      */
     public function execute(): self {
+        $this->response['status_code']=0;
+        $this->response['headers']=array();
+        $this->response['body']='';
+        $this->response['info']=array();
+        $this->response['error']=null;
+        $streamOpen=$this->response['stream']['open']??false;
+        $callback=$this->response['stream']['callback']??null;
         $ch=curl_init();
-        curl_setopt($ch,CURLOPT_URL,$this->request['url']);
-        // 检查是否需要开启ssl
-        if($this->request['disable_ssl_verify']??false) {
-            curl_setopt($ch,CURLOPT_SSL_VERIFYPEER,false);
-            curl_setopt($ch,CURLOPT_SSL_VERIFYHOST,false);
-        }
-        $method=strtoupper($this->request['method']??'GET');
-        curl_setopt($ch,CURLOPT_CUSTOMREQUEST,$method);
-        curl_setopt($ch,CURLOPT_HTTPHEADER,$this->dedupeHeaders($this->request['headers']??array()));
-        if($method=='POST')
-            curl_setopt($ch,CURLOPT_POSTFIELDS,$this->request['body']??'');
-        curl_setopt($ch,CURLOPT_RETURNTRANSFER,true);
-        curl_setopt($ch,CURLOPT_TIMEOUT,$this->request['timeout']??30);
-        // 收集响应头行(与响应体分开, 不混入正文)
-        $raw_headers=array();
-        curl_setopt($ch,CURLOPT_HEADERFUNCTION,function($ch,string $line) use (&$raw_headers): int {
-            $raw_headers[]=$line;
-            return strlen($line);
-        });
-        // 判断是否为流式请求
-        if($this->response['stream']['open']??false) {
-            $callback=$this->response['stream']['callback'];
-            curl_setopt($ch,CURLOPT_WRITEFUNCTION,function($ch,$data) use ($callback) {
-                // 执行回调函数
-                call_user_func($callback,$data);
-                return strlen($data);
+        try {
+            curl_setopt($ch,CURLOPT_URL,$this->request['url']);
+            // 检查是否需要开启ssl
+            if($this->request['disable_ssl_verify']??false) {
+                curl_setopt($ch,CURLOPT_SSL_VERIFYPEER,false);
+                curl_setopt($ch,CURLOPT_SSL_VERIFYHOST,false);
+            }
+            $method=strtoupper($this->request['method']??'GET');
+            curl_setopt($ch,CURLOPT_CUSTOMREQUEST,$method);
+            curl_setopt($ch,CURLOPT_HTTPHEADER,$this->dedupeHeaders($this->request['headers']??array()));
+            if($method=='POST')
+                curl_setopt($ch,CURLOPT_POSTFIELDS,$this->request['body']??'');
+            curl_setopt($ch,CURLOPT_RETURNTRANSFER,true);
+            curl_setopt($ch,CURLOPT_TIMEOUT,$this->request['timeout']??30);
+            // 收集响应头行(与响应体分开, 不混入正文)
+            $raw_headers=array();
+            curl_setopt($ch,CURLOPT_HEADERFUNCTION,function($ch,string $line) use (&$raw_headers): int {
+                $raw_headers[]=$line;
+                return strlen($line);
             });
+            // 判断是否为流式请求
+            if($streamOpen) {
+                curl_setopt($ch,CURLOPT_WRITEFUNCTION,function($ch,$data) use ($callback) {
+                    // 执行回调函数
+                    call_user_func($callback,$data);
+                    return strlen($data);
+                });
+            }
+            $response=curl_exec($ch);
+            if($response===false)
+                $this->response['error']=curl_error($ch);
+            $this->response['status_code']=curl_getinfo($ch,CURLINFO_HTTP_CODE);
+            $this->response['headers']=self::parseRawHeaders($raw_headers);
+            $this->response['info']=curl_getinfo($ch);
+            // 流式响应体已交给回调, curl_exec 返回 true, 不能写入响应体
+            $this->response['body']=$streamOpen?'':(is_string($response)?$response:'');
+            return $this;
+        } catch(\Throwable $e) {
+            $this->response['error']=$e->getMessage();
+            throw $e;
+        } finally {
+            // 流式标记仅生效一次, 异常路径同样复位
+            $this->response['stream']['open']=false;
+            $this->response['stream']['callback']=null;
+            curl_close($ch);
         }
-        $response=curl_exec($ch);
-        if($response===false)
-            $this->response['error']=curl_error($ch);
-        $this->response['status_code']=curl_getinfo($ch,CURLINFO_HTTP_CODE);
-        $this->response['headers']=self::parseRawHeaders($raw_headers);
-        $this->response['info']=curl_getinfo($ch);
-        $this->response['body']=$response;
-        curl_close($ch);
-        return $this;
     }
 
     /**

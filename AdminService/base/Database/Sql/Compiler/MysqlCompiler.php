@@ -172,8 +172,9 @@ final class MysqlCompiler implements SqlCompilerInterface {
         CompilerContextInterface $context,
         SqlWriter $writer
     ): void {
-        $this->requireTable($definition);
+        $table=$this->requireTable($definition);
         $this->requireNoLock($definition);
+        $this->requireNoUnsupportedWriteClause($definition);
         $rows=$definition->getRows();
         if(empty($rows))
             throw new QueryException('Insert requires data.',100504);
@@ -193,7 +194,10 @@ final class MysqlCompiler implements SqlCompilerInterface {
             if(array_keys($row)!==$columns)
                 throw new QueryException('Insert rows must have the same columns.',100516);
         }
-        $writer->append('INSERT INTO '.$this->tableSql($context,$definition->getTable()).' (');
+        // INSERT 不支持表别名, 仅写表名
+        if($table->hasAlias())
+            $table=Table::name($table->getName());
+        $writer->append('INSERT INTO '.$this->tableSql($context,$table).' (');
         $column_sqls=array();
         foreach($columns as $column) {
             $column_sqls[]=$this->identifierSql($context,$column,'column');
@@ -226,6 +230,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
     ): void {
         $this->requireTable($definition);
         $this->requireNoLock($definition);
+        $this->requireNoUnsupportedWriteClause($definition);
         $sets=$definition->getSets();
         if(empty($sets))
             throw new QueryException('Update requires data.',100505);
@@ -256,6 +261,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
     ): void {
         $this->requireTable($definition);
         $this->requireNoLock($definition);
+        $this->requireNoUnsupportedWriteClause($definition);
         $this->requireWhere($definition,'Delete must have where condition.');
         $writer->append('DELETE FROM '.$this->tableSql($context,$definition->getTable()));
         $this->writeWhere($writer,$context,$definition->getWhere());
@@ -631,12 +637,43 @@ final class MysqlCompiler implements SqlCompilerInterface {
      *
      * @access private
      * @param StatementDefinition $definition 语句定义
+     * @return Table
+     * @throws QueryException
+     */
+    private function requireTable(StatementDefinition $definition): Table {
+        $table=$definition->getTable();
+        if($table===null)
+            throw new QueryException('Table not set.',100502);
+        return $table;
+    }
+
+    /**
+     * 校验写语句未携带不支持的查询子句
+     *
+     * @access private
+     * @param StatementDefinition $definition 语句定义
      * @return void
      * @throws QueryException
      */
-    private function requireTable(StatementDefinition $definition): void {
-        if($definition->getTable()===null)
-            throw new QueryException('Table not set.',100502);
+    private function requireNoUnsupportedWriteClause(StatementDefinition $definition): void {
+        $clauses=array();
+        if($definition->isDistinct())
+            $clauses[]='DISTINCT';
+        if(!empty($definition->getJoins()))
+            $clauses[]='JOIN';
+        if(!empty($definition->getGroup()))
+            $clauses[]='GROUP BY';
+        if(!empty($definition->getOrder()))
+            $clauses[]='ORDER BY';
+        if($definition->getLimit()!==null)
+            $clauses[]='LIMIT';
+        if($definition->getOffset()!==null)
+            $clauses[]='OFFSET';
+        if(!empty($clauses))
+            throw new QueryException('Unsupported clause for this statement type.',100519,array(
+                'type'=>$definition->getType(),
+                'clause'=>implode(', ',$clauses)
+            ));
     }
 
     /**

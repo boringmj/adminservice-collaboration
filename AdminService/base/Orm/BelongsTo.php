@@ -23,6 +23,16 @@ class BelongsTo extends Relation {
     }
 
     /**
+     * 外键是否有值(不发查询)
+     *
+     * @access public
+     * @return bool
+     */
+    public function hasForeignKey(): bool {
+        return $this->parent->getAttribute($this->foreignKey)!==null;
+    }
+
+    /**
      * 通过关系创建关联记录
      *
      * - belongsTo 关系不支持 create(): 外键在子模型一侧, 语义应由子模型直接创建

@@ -383,6 +383,18 @@ final class RouteItem {
     }
 
     /**
+     * 匹配路径并返回参数在路径中的字节偏移
+     *
+     * @access public
+     * @param string $uri 请求路径
+     * @param array<string,int> $offsets 输出参数名 => 起始字节偏移
+     * @return array<string,string>|null 匹配失败返回 null
+     */
+    public function matchUriOffsets(string $uri,array &$offsets): ?array {
+        return self::matchUriDataOffsets($this->pattern,$this->params,$uri,$offsets);
+    }
+
+    /**
      * 用编译正则匹配路径并提取参数
      *
      * @access public
@@ -401,6 +413,30 @@ final class RouteItem {
             if($matches[$name]===null)
                 continue;
             $out[$name]=$matches[$name];
+        }
+        return $out;
+    }
+
+    /**
+     * 用编译正则匹配路径并返回参数字节偏移
+     *
+     * @access public
+     * @param string $pattern 编译正则
+     * @param array<string> $params 参数名
+     * @param string $uri 请求路径
+     * @param array<string,int> $offsets 输出参数名 => 起始字节偏移
+     * @return array<string,string>|null 匹配失败返回 null
+     */
+    public static function matchUriDataOffsets(string $pattern,array $params,string $uri,array &$offsets): ?array {
+        $offsets=array();
+        if(preg_match($pattern,$uri,$matches,PREG_UNMATCHED_AS_NULL|PREG_OFFSET_CAPTURE)!==1)
+            return null;
+        $out=array();
+        foreach($params as $name) {
+            if(!isset($matches[$name])||$matches[$name][0]===null)
+                continue;
+            $out[$name]=(string)$matches[$name][0];
+            $offsets[$name]=(int)$matches[$name][1];
         }
         return $out;
     }

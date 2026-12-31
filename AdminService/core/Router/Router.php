@@ -23,6 +23,7 @@ use function array_intersect;
 use function array_merge;
 use function array_pop;
 use function count;
+use function ctype_xdigit;
 use function explode;
 use function gettype;
 use function implode;
@@ -38,9 +39,10 @@ use function range;
 use function rawurldecode;
 use function rtrim;
 use function sort;
-use function substr_count;
 use function str_contains;
+use function strlen;
 use function str_replace;
+use function substr;
 use function strtoupper;
 use function trim;
 use function usort;
@@ -818,7 +820,8 @@ final class Router implements RoutingInterface {
             return null;
         $merged=count($lists)===1?$lists[0]:self::mergeEntries($lists);
         $fallback=null;
-        $decoded=self::decodedUriCandidate($uri);
+        $decoded_info=self::decodedUriInfo($uri);
+        $decoded=$decoded_info['candidate'];
         foreach($merged as $entry) {
             $route=$entry['route'];
             if(!$route->matchesMethod($method))
@@ -826,9 +829,12 @@ final class Router implements RoutingInterface {
             $params=$route->matchUri($uri);
             if($params!==null)
                 $params=self::decodeParams($params);
-            if($params===null&&$decoded!==null)
-                // 解码候选命中的参数已是解码后的值, 不再二次解码
-                $params=$route->matchUri($decoded);
+            if($params===null&&$decoded!==null) {
+                $offsets=array();
+                $params=$route->matchUriOffsets($decoded,$offsets);
+                if($params!==null)
+                    $params=self::decodeCandidateParams($params,$offsets,$decoded,$decoded_info['ranges']);
+            }
             if($params===null)
                 continue;
             $methods=$route->getMethods();
@@ -886,17 +892,23 @@ final class Router implements RoutingInterface {
             return null;
         $merged=count($lists)===1?$lists[0]:self::mergeEntries($lists);
         $fallback=null;
-        $decoded=self::decodedUriCandidate($uri);
+        $decoded_info=self::decodedUriInfo($uri);
+        $decoded=$decoded_info['candidate'];
         foreach($merged as $entry) {
             $data=$this->route_data[$entry['index']];
             if(!RouteItem::matchesMethodData($data['methods']??array(),$method))
                 continue;
-            $params=RouteItem::matchUriData((string)($data['pattern']??''),$data['params']??array(),$uri);
+            $pattern=(string)($data['pattern']??'');
+            $route_params=$data['params']??array();
+            $params=RouteItem::matchUriData($pattern,$route_params,$uri);
             if($params!==null)
                 $params=self::decodeParams($params);
-            if($params===null&&$decoded!==null)
-                // 解码候选命中的参数已是解码后的值, 不再二次解码
-                $params=RouteItem::matchUriData((string)($data['pattern']??''),$data['params']??array(),$decoded);
+            if($params===null&&$decoded!==null) {
+                $offsets=array();
+                $params=RouteItem::matchUriDataOffsets($pattern,$route_params,$decoded,$offsets);
+                if($params!==null)
+                    $params=self::decodeCandidateParams($params,$offsets,$decoded,$decoded_info['ranges']);
+            }
             if($params===null)
                 continue;
             $methods=$data['methods']??array();
@@ -1652,35 +1664,123 @@ final class Router implements RoutingInterface {
     }
 
     /**
-     * 请求路径的原始与解码候选
+     * 请求路径的原始与分段解码候选
      *
-     * - 静态字面量与动态参数先按原始路径匹配, 失败后再尝试解码路径
-     * - `%2F` 会改变路径分段, 保留原始 URI, 交给动态路由按原始分段处理
-     * - 使用 `rawurldecode()` 而非 `urldecode()`, 保持路径中的 `+` 不是空格
+     * - 静态字面量与动态参数先按原始路径匹配, 失败后再尝试分段解码路径
+     * - 使用 `rawurldecode()` 语义, 保持路径中的 `+` 不是空格
      *
      * @access private
      * @param string $uri 已规范化的请求路径
      * @return array<string>
      */
     private static function uriCandidates(string $uri): array {
-        $decoded=self::decodedUriCandidate($uri);
-        return $decoded===null?array($uri):array($uri,$decoded);
+        $info=self::decodedUriInfo($uri);
+        return $info['candidate']===null?array($uri):array($uri,$info['candidate']);
     }
 
     /**
-     * 计算不改变路径分段的解码候选
+     * 计算分段解码候选与其中的原始编码斜杠区间
+     *
+     * - 按路径分段解码一次; 解码后为 `/` 的 `%2F` 原样保留, 避免改变路径分段
+     * - 保留区间记录候选中的字节偏移, 参数命中后只对这些区间再解码一次
      *
      * @access private
      * @param string $uri 已规范化的请求路径
-     * @return string|null
+     * @return array{candidate:string|null,ranges:array<int,array{start:int,length:int}>}
      */
-    private static function decodedUriCandidate(string $uri): ?string {
+    private static function decodedUriInfo(string $uri): array {
         if(!str_contains($uri,'%'))
-            return null;
-        $decoded=rawurldecode($uri);
-        if($decoded===$uri||substr_count($decoded,'/')!==substr_count($uri,'/'))
-            return null;
+            return array('candidate'=>null,'ranges'=>array());
+        $candidate='';
+        $ranges=array();
+        foreach(explode('/',$uri) as $index=>$segment) {
+            if($index>0)
+                $candidate.='/';
+            $candidate.=self::decodeUriSegment($segment,$candidate,$ranges);
+        }
+        if($candidate===$uri)
+            return array('candidate'=>null,'ranges'=>array());
+        return array('candidate'=>$candidate,'ranges'=>$ranges);
+    }
+
+    /**
+     * 分段解码一次并记录保留的编码斜杠区间
+     *
+     * @access private
+     * @param string $segment 原始路径分段
+     * @param string $prefix 已生成的候选前缀
+     * @param array<int,array{start:int,length:int}> $ranges 输出保留区间(候选字节偏移)
+     * @return string 解码后的分段
+     */
+    private static function decodeUriSegment(string $segment,string $prefix,array &$ranges): string {
+        $length=strlen($segment);
+        if($length===0||!str_contains($segment,'%'))
+            return $segment;
+        $decoded='';
+        $prefix_length=strlen($prefix);
+        for($i=0;$i<$length;$i++) {
+            $char=$segment[$i];
+            if($char!=='%'||$i+2>=$length) {
+                $decoded.=$char;
+                continue;
+            }
+            $hex=substr($segment,$i+1,2);
+            if(!ctype_xdigit($hex)) {
+                $decoded.=$char;
+                continue;
+            }
+            if($hex==='2F'||$hex==='2f') {
+                $ranges[]=array(
+                    'start'=>$prefix_length+strlen($decoded),
+                    'length'=>3
+                );
+                $decoded.=$char.$hex;
+            } else
+                $decoded.=rawurldecode('%'.$hex);
+            $i+=2;
+        }
         return $decoded;
+    }
+
+    /**
+     * 解码分段候选命中参数中保留的编码斜杠区间
+     *
+     * @access private
+     * @param array<string,string> $params 命中的参数
+     * @param array<string,int> $offsets 参数名 => 候选字节偏移
+     * @param string $candidate 分段解码候选
+     * @param array<int,array{start:int,length:int}> $ranges 保留区间
+     * @return array<string,string>
+     */
+    private static function decodeCandidateParams(array $params,array $offsets,string $candidate,array $ranges): array {
+        if($ranges===array())
+            return $params;
+        foreach($params as $name=>$value) {
+            if(!isset($offsets[$name]))
+                continue;
+            $start=$offsets[$name];
+            $end=$start+strlen($value);
+            $out='';
+            $cursor=$start;
+            $applied=false;
+            foreach($ranges as $range) {
+                $range_start=$range['start'];
+                $range_end=$range_start+$range['length'];
+                if($range_start<$start||$range_end>$end)
+                    continue;
+                if($range_start>$cursor)
+                    $out.=substr($candidate,$cursor,$range_start-$cursor);
+                $out.=rawurldecode(substr($candidate,$range_start,$range['length']));
+                $cursor=$range_end;
+                $applied=true;
+            }
+            if(!$applied)
+                continue;
+            if($cursor<$end)
+                $out.=substr($candidate,$cursor,$end-$cursor);
+            $params[$name]=$out;
+        }
+        return $params;
     }
 
     /**

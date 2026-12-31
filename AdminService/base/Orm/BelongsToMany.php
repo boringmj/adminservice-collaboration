@@ -264,6 +264,7 @@ class BelongsToMany extends Relation {
      * 取消关联(删除中间表行)
      *
      * - 不传 $ids 时解除全部关联
+     * - 传入空数组时没有要解除的关联, 返回 0 且不执行查询
      * - 例: detach() / detach(1) / detach([1, 2])
      *
      * @access public
@@ -275,6 +276,9 @@ class BelongsToMany extends Relation {
         $parentKey=$this->parent->getAttribute($this->parentKey);
         if($parentKey===null)
             throw new OrmException('Cannot detach related records: parent is not persisted.',100731);
+        // 空主键列表没有要解除的关联, 直接返回, 避免空 IN 查询
+        if(is_array($ids)&&$ids===array())
+            return 0;
         $query=Query::delete()->from($this->pivotTable)->where($this->foreignPivotKey,$parentKey);
         if($ids!==null) {
             $ids=is_array($ids)?$ids:array($ids);
@@ -469,7 +473,6 @@ class BelongsToMany extends Relation {
     private function applyPivot(): bool {
         if($this->pivotApplied)
             return true;
-        $this->pivotApplied=true;
         $parentKey=$this->parent->getAttribute($this->parentKey);
         if($parentKey===null)
             return false; // 父模型未持久化, 无关联
@@ -477,6 +480,8 @@ class BelongsToMany extends Relation {
         if(empty($keys))
             return false;
         $this->whereIn($this->relatedKey,$keys);
+        // 仅在约束实际追加后标记, 首次无结果或异常时下次查询仍会重新应用中间表约束
+        $this->pivotApplied=true;
         return true;
     }
 

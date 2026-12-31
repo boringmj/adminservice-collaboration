@@ -8,6 +8,7 @@ use base\Container as ContainerContract;
 use base\Request;
 use base\RequestCacheInterface;
 use base\Response;
+use InvalidArgumentException;
 
 /**
  * 请求级上下文
@@ -24,22 +25,22 @@ final class RequestContext {
     private ContainerContract $container;
 
     /**
-     * 请求对象
-     * @var Request
+     * 请求对象(装配完成前为 null)
+     * @var Request|null
      */
-    private Request $request;
+    private ?Request $request=null;
 
     /**
-     * 响应对象
-     * @var Response
+     * 响应对象(装配完成前为 null)
+     * @var Response|null
      */
-    private Response $response;
+    private ?Response $response=null;
 
     /**
-     * 会话对象
-     * @var AbstractSession
+     * 会话对象(装配完成前为 null)
+     * @var AbstractSession|null
      */
-    private AbstractSession $session;
+    private ?AbstractSession $session=null;
 
     /**
      * 请求级配置
@@ -50,25 +51,45 @@ final class RequestContext {
     /**
      * 构造方法
      *
+     * - 装配期可只传容器与配置, 请求 / 响应 / 会话随后由 `complete()` 补齐
+     *
      * @access public
      * @param ContainerContract $container 请求级容器
-     * @param Request $request 请求对象
-     * @param Response $response 响应对象
-     * @param AbstractSession $session 会话对象
-     * @param ConfigInterface $config 请求级配置
+     * @param Request|null $request 请求对象
+     * @param Response|null $response 响应对象
+     * @param AbstractSession|null $session 会话对象
+     * @param ConfigInterface|null $config 请求级配置
+     * @throws InvalidArgumentException 缺少配置
      */
     public function __construct(
         ContainerContract $container,
-        Request $request,
-        Response $response,
-        AbstractSession $session,
-        ConfigInterface $config
+        ?Request $request=null,
+        ?Response $response=null,
+        ?AbstractSession $session=null,
+        ?ConfigInterface $config=null
     ) {
+        if($config===null)
+            throw new InvalidArgumentException('RequestContext requires config.');
         $this->container=$container;
         $this->request=$request;
         $this->response=$response;
         $this->session=$session;
         $this->config=$config;
+    }
+
+    /**
+     * 补齐装配完成后的请求 / 响应 / 会话对象
+     *
+     * @access public
+     * @param Request $request 请求对象
+     * @param Response $response 响应对象
+     * @param AbstractSession $session 会话对象
+     * @return void
+     */
+    public function complete(Request $request,Response $response,AbstractSession $session): void {
+        $this->request=$request;
+        $this->response=$response;
+        $this->session=$session;
     }
 
     /**
@@ -86,8 +107,11 @@ final class RequestContext {
      *
      * @access public
      * @return Request
+     * @throws Exception 装配尚未完成
      */
     public function request(): Request {
+        if($this->request===null)
+            throw new Exception('Request is not available yet.');
         return $this->request;
     }
 
@@ -96,8 +120,11 @@ final class RequestContext {
      *
      * @access public
      * @return Response
+     * @throws Exception 装配尚未完成
      */
     public function response(): Response {
+        if($this->response===null)
+            throw new Exception('Response is not available yet.');
         return $this->response;
     }
 
@@ -106,8 +133,11 @@ final class RequestContext {
      *
      * @access public
      * @return AbstractSession
+     * @throws Exception 装配尚未完成
      */
     public function session(): AbstractSession {
+        if($this->session===null)
+            throw new Exception('Session is not available yet.');
         return $this->session;
     }
 

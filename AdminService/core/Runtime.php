@@ -4,11 +4,16 @@ namespace AdminService;
 
 use AdminService\Config\Env;
 
+use function array_pop;
 use function dirname;
+use function end;
+use function explode;
+use function implode;
 use function is_string;
 use function preg_match;
-use function rtrim;
 use function str_replace;
+use function str_starts_with;
+use function substr;
 use function trim;
 use function AdminService\env_reset;
 use function AdminService\env_snapshot;
@@ -109,7 +114,7 @@ final class Runtime {
     }
 
     /**
-     * 规范化路径: 统一分隔符并去掉末尾分隔符
+     * 规范化路径: 统一分隔符、折叠 `.` / `..` 并去掉末尾分隔符
      *
      * @access private
      * @param string $path 原始路径
@@ -118,14 +123,57 @@ final class Runtime {
     private static function normalize(string $path): string {
         $default=str_replace('\\','/',dirname(__DIR__)).'/runtime';
         $path=trim(str_replace('\\','/',$path));
-        // 文件系统根(含 Windows 驱动器根)不是独立的 runtime 目录, 按非法值回落默认目录;
-        // 同时避免 rtrim('/') 把根目录变成空字符串.
-        if($path===''||preg_match('/^[a-zA-Z]:\/*$/',$path)===1)
-            return $default;
-        $path=rtrim($path,'/');
         if($path==='')
             return $default;
-        return $path;
+        $prefix='';
+        $rooted=false;
+        $unc=false;
+        if(preg_match('/^[a-zA-Z]:/',$path)===1) {
+            $prefix=substr($path,0,2);
+            $path=substr($path,2);
+            if(str_starts_with($path,'/')) {
+                $prefix.='/';
+                $rooted=true;
+            }
+        } elseif(str_starts_with($path,'//')) {
+            $prefix='//';
+            $path=substr($path,2);
+            $rooted=true;
+            $unc=true;
+        } elseif(str_starts_with($path,'/')) {
+            $prefix='/';
+            $path=substr($path,1);
+            $rooted=true;
+        }
+        $segments=array();
+        $floor=0;
+        $pending_unc=$unc;
+        foreach(explode('/',$path) as $segment) {
+            if($segment===''||$segment==='.')
+                continue;
+            if($pending_unc) {
+                if($segment==='..')
+                    return $default;
+                $segments[]=$segment;
+                if(count($segments)===2) {
+                    $pending_unc=false;
+                    $floor=2;
+                }
+                continue;
+            }
+            if($segment==='..') {
+                if(count($segments)>$floor&&end($segments)!=='..')
+                    array_pop($segments);
+                elseif(!$rooted)
+                    $segments[]='..';
+                continue;
+            }
+            $segments[]=$segment;
+        }
+        // UNC 缺少共享名、文件系统根与空路径不是独立的 runtime 目录, 按非法值回落默认目录
+        if($pending_unc||$segments===array())
+            return $default;
+        return $prefix.implode('/',$segments);
     }
 
 }

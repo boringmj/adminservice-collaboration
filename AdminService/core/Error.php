@@ -51,6 +51,7 @@ use function sprintf;
 use function str_replace;
 use function strlen;
 use function strpos;
+use function strtoupper;
 use function substr;
 use function trim;
 
@@ -821,6 +822,7 @@ final class Error extends BaseError {
         $status=self::errorStatus($state['errors']);
         // 准备错误信息(优先当前请求的响应实例)
         $container=self::responseContainer();
+        $is_head=self::isHeadRequest($container);
         $error=self::singleExpectedHttpError($state['errors']);
         if($error!==null) {
             self::renderAndExitHttp($error,$container);
@@ -842,6 +844,8 @@ final class Error extends BaseError {
                     }
                 }
                 $response->html();
+                // 框架头最后写入, 避免异常头或处理链旧值覆盖错误页内容类型
+                $response->header('Content-Type','text/html; charset=utf-8');
                 $response->header('Is-Error','true');
             } catch(\Throwable) {
                 // 取不到响应对象时仍要输出错误页
@@ -854,8 +858,11 @@ final class Error extends BaseError {
         $flushFailure=self::flushLogs(self::responseContainer());
         $logFailure??=$flushFailure;
         // 发送正文前兜底: 响应对象取不到或 sendHeaders() 提前失败时也不能让客户端看到 200
-        if(!headers_sent())
+        if(!headers_sent()) {
             http_response_code($status);
+            if($response===null)
+                header('Content-Type: text/html; charset=utf-8');
+        }
         if($response!==null) {
             try {
                 $response->sendHeaders();
@@ -864,15 +871,18 @@ final class Error extends BaseError {
                 $headerFailure??=$e;
             }
         }
-        echo $errorPage;
+        if(!$is_head)
+            echo $errorPage;
         // 页面只给通用提示, 详细原因写日志; 日志失败与响应头失败必须分开, 避免误导排障
         if($logFailure!==null) {
             self::writeOutletFailureLog('log',$logFailure);
-            echo '<br>日志记录失败，请检查日志配置。';
+            if(!$is_head)
+                echo '<br>日志记录失败，请检查日志配置。';
         }
         if($headerFailure!==null) {
             self::writeOutletFailureLog('header',$headerFailure);
-            echo '<br>响应头发送失败，请检查是否已有输出。';
+            if(!$is_head)
+                echo '<br>响应头发送失败，请检查是否已有输出。';
         }
     }
 
@@ -926,6 +936,7 @@ final class Error extends BaseError {
      */
     private static function renderAndExitHttp(array $error,?ContainerContract $container): void {
         $response_info=self::buildHttpErrorResponse($error,$container);
+        $is_head=self::isHeadRequest($container);
         $logFailure=self::writeErrorLogs($container);
         $flushFailure=self::flushLogs($container);
         $logFailure??=$flushFailure;
@@ -969,7 +980,8 @@ final class Error extends BaseError {
             header('Content-Type: '.$response_info['content_type'].'; charset=utf-8');
             header('Is-Error: true');
         }
-        echo $response_info['body'];
+        if(!$is_head)
+            echo $response_info['body'];
         if($logFailure!==null)
             self::writeOutletFailureLog('log',$logFailure);
         if($headerFailure!==null)
@@ -1036,6 +1048,30 @@ final class Error extends BaseError {
         } catch(\Throwable) {
             return false;
         }
+    }
+
+    /**
+     * 当前请求是否为 HEAD
+     *
+     * - 优先请求容器里的 Request; 取不到时回落 SAPI 的 REQUEST_METHOD
+     *
+     * @access private
+     * @param ContainerContract|null $container 当前请求容器
+     * @return bool
+     */
+    private static function isHeadRequest(?ContainerContract $container): bool {
+        if($container!==null) {
+            try {
+                if($container->hasInstance(Request::class)) {
+                    $request=$container->get(Request::class);
+                    if($request instanceof Request)
+                        return $request->method()==='HEAD';
+                }
+            } catch(\Throwable) {
+                // 请求对象不可用时按 SAPI 请求方法判断
+            }
+        }
+        return strtoupper((string)($_SERVER['REQUEST_METHOD']??''))==='HEAD';
     }
 
     /**

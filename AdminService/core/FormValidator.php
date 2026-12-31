@@ -116,23 +116,23 @@ class FormValidator extends SceneValidator {
     protected function checkRule(string $field,string $rule,mixed $value,mixed $param=null): bool {
         // 规则名大小写不敏感; 空白归一为下划线, 保证标量保护与消息模板命中
         $rule=str_replace(' ','_',strtolower(trim($rule)));
+        $method='validate'.str_replace(' ','',ucwords(str_replace('_',' ',$rule)));
+        // 未知规则属于声明错误, 空值跳过前也必须报错
+        if(!method_exists($this,$method)) {
+            $this->error($field,[
+                'rule'=>$rule,
+                'param'=>$param,
+                'value'=>$this->data[$field]??null,
+                'msg'=>"验证规则 '{$rule}' 不存在"
+            ]);
+            return false;
+        }
         // 非 required 字段值为 null 时, 格式规则一律跳过(可选字段可不填); 脱敏标记不受影响
         if($value===null&&$rule!=='required'&&$rule!=='sensitive')
             return true;
-        $method='validate'.str_replace(' ','',ucwords(str_replace('_',' ',$rule)));
-        if(method_exists($this,$method)) {
-            if(in_array($rule,$this->scalar_rules,true)&&(is_array($value)||is_object($value)))
-                return $this->addError($field,$rule,$param);
-            return $this->$method($field,$value,$param);
-        }
-        // 处理未知规则
-        $this->error($field,[
-            'rule'=>$rule,
-            'param'=>$param,
-            'value'=>$this->data[$field]??null,
-            'msg'=>"验证规则 '{$rule}' 不存在"
-        ]);
-        return false;
+        if(in_array($rule,$this->scalar_rules,true)&&(is_array($value)||is_object($value)))
+            return $this->addError($field,$rule,$param);
+        return $this->$method($field,$value,$param);
     }
 
     /**
@@ -518,7 +518,7 @@ class FormValidator extends SceneValidator {
     }
 
     protected function validatePhone(string $field,mixed $value,mixed $_): bool {
-        if(!preg_match('/^1[3-9]\d{9}$/',$value)) {
+        if(!preg_match('/^1[3-9]\d{9}\z/',$value)) {
             return $this->addError($field,'phone');
         }
         return true;

@@ -487,6 +487,24 @@ abstract class Model {
     }
 
     /**
+     * 判断关系是否为 belongsTo
+     *
+     * @access private
+     * @param string $name 方法名
+     * @return bool
+     */
+    private function isBelongsToRelation(string $name): bool {
+        try {
+            $type=(new ReflectionMethod($this,$name))->getReturnType();
+            if(!$type instanceof ReflectionNamedType)
+                return false;
+            return is_a($type->getName(),BelongsTo::class,true);
+        } catch(Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * 设置属性
      *
      * @access public
@@ -514,6 +532,12 @@ abstract class Model {
             // 未持久化的父模型没有 hasMany/hasOne 关联, 不能为了 isset 触发查询
             if(!$this->exists()&&$this->isOwnedRelation($name))
                 return false;
+            // belongsTo 外键为 null 时无关联, 不能为了 isset 触发 __get 异常
+            if($this->isBelongsToRelation($name)) {
+                $relation=$this->{$name}();
+                if($relation instanceof BelongsTo&&!$relation->hasForeignKey())
+                    return false;
+            }
             return $this->__get($name)!==null;
         }
         return false;

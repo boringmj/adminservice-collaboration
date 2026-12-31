@@ -16,8 +16,10 @@ use base\Database\Type\StatementType;
 use function ceil;
 use function count;
 use function max;
+use function str_replace;
 use function strrpos;
 use function substr;
+use function trim;
 
 /**
  * 流式查询构建器(裸查询入口)
@@ -282,7 +284,9 @@ class QueryBuilder {
      * @return ResultInterface
      */
     public function result(): ResultInterface {
-        return $this->db->query($this->query);
+        $result=$this->db->query($this->query);
+        $this->lastResult=$result;
+        return $result;
     }
 
     /**
@@ -360,15 +364,16 @@ class QueryBuilder {
     /**
      * 字段名对应的结果行键
      *
-     * - 限定名(table.col)的行键为列段
+     * - 去除反引号并 trim, 与 Query::parseField() 的字段解析一致; 限定名(table.col)的行键为列段
      *
      * @access private
      * @param string $field 字段名
      * @return string
      */
     private static function resultColumnKey(string $field): string {
+        $field=str_replace('`','',trim($field));
         $pos=strrpos($field,'.');
-        return $pos===false?$field:substr($field,$pos+1);
+        return trim($pos===false?$field:substr($field,$pos+1));
     }
 
     /**
@@ -412,9 +417,7 @@ class QueryBuilder {
      * @throws QueryException 执行失败
      */
     public function insert(array $data): int {
-        $result=$this->db->query(Query::insert($data)->from($this->table));
-        if(!$result->isSuccess())
-            throw new QueryException($result->getError(),100712);
+        $result=$this->run(Query::insert($data)->from($this->table));
         return (int)$result->getLastInsertId();
     }
 

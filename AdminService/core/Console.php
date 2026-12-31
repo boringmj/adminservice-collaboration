@@ -236,8 +236,6 @@ final class Console {
         }
         try {
             return $this->dispatch($tokens);
-        } catch(InvalidArgumentException $e) {
-            return $this->renderException($e,self::EXIT_INVALID);
         } catch(Throwable $e) {
             return $this->renderException($e);
         } finally {
@@ -320,34 +318,47 @@ final class Console {
     /**
      * 分发命令
      *
+     * - 仅命令解析与选项校验阶段的 `InvalidArgumentException` 按 CLI 参数错误返回 2
+     * - 命令 `execute()` 内抛出的异常交给调用方按执行失败处理
+     *
      * @access private
      * @param array<int,string> $tokens 命令 token
      * @return int
      * @throws Throwable
      */
     private function dispatch(array $tokens): int {
-        $result=$this->registry->resolve($tokens);
-        if($result['type']==='command'&&$result['command']!==null) {
-            $command=$result['command'];
-            $input=new Input($result['remaining'],$command->valueOptions());
-            // 注入的 help 调用按目标命令的选项表校验, 直接调用按命令自身校验
-            if($command instanceof HelpCommand&&$this->help_option)
-                $this->validateHelpOptions($result['remaining']);
-            else
-                $this->validateOptions($command,$input);
-            return $command->execute($input,$this->output);
+        $command=null;
+        $input=null;
+        try {
+            $result=$this->registry->resolve($tokens);
+            if($result['type']==='command'&&$result['command']!==null) {
+                $command=$result['command'];
+                $input=new Input($result['remaining'],$command->valueOptions());
+                // 注入的 help 调用按目标命令的选项表校验, 直接调用按命令自身校验
+                if($command instanceof HelpCommand&&$this->help_option)
+                    $this->validateHelpOptions($result['remaining']);
+                else
+                    $this->validateOptions($command,$input);
+            } elseif($result['type']==='group') {
+                $input=new Input($result['remaining'],array());
+                foreach($input->options() as $name=>$value)
+                    throw new InvalidArgumentException('未知选项(Unknown option): --'.$name);
+            } else {
+                $name=$result['name']===''?'(空)':$result['name'];
+                $this->output->error('[ERROR] 未知命令(Unknown command): '.$name);
+                $this->output->error('运行 "php console list" 查看可用命令。');
+                return self::EXIT_INVALID;
+            }
+        } catch(InvalidArgumentException $e) {
+            return $this->renderException($e,self::EXIT_INVALID);
         }
         if($result['type']==='group') {
-            $input=new Input($result['remaining'],array());
-            foreach($input->options() as $name=>$value)
-                throw new InvalidArgumentException('未知选项(Unknown option): --'.$name);
             if($this->help!==null)
                 return $this->help->show(array($result['name']),$this->output);
             return self::EXIT_SUCCESS;
         }
-        $name=$result['name']===''?'(空)':$result['name'];
-        $this->output->error('[ERROR] 未知命令(Unknown command): '.$name);
-        $this->output->error('运行 "php console list" 查看可用命令。');
+        if($command!==null&&$input!==null)
+            return $command->execute($input,$this->output);
         return self::EXIT_INVALID;
     }
 

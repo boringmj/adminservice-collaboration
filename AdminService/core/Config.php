@@ -44,7 +44,7 @@ final class Config {
      */
     public static function setRepository(Repository $repository): void {
         if(ContextStorage::current()!==null)
-            throw new ConfigException('请求内不允许替换配置仓储; 请使用 Config::setValue() 或请求级配置注入',100907);
+            throw new ConfigException('请求内不允许替换配置仓储; 请使用 Config::setValue() 或请求级配置注入');
         self::$repository=$repository;
         // 只按实现类名登记
         if(App::hasInstance())
@@ -131,7 +131,7 @@ final class Config {
     public static function setValue(string $key,mixed $value): void {
         $repository=self::repository();
         if($repository===null)
-            throw new ConfigException('配置存储尚未就绪, 无法就地改配置项',100906);
+            throw new ConfigException('配置存储尚未就绪, 无法就地改配置项');
         $repository->put($key,$value);
     }
 

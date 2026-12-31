@@ -50,6 +50,12 @@ final class FakePdo extends PDO {
     public ?int $errorOnExecution=null;
 
     /**
+     * 设置后开始事务时抛出该错误
+     * @var string|null
+     */
+    public ?string $beginError=null;
+
+    /**
      * 设置后提交事务时抛出该错误
      * @var string|null
      */
@@ -207,6 +213,8 @@ final class FakePdo extends PDO {
      */
     public function beginTransaction(): bool {
         $this->transactionCalls[]='begin';
+        if($this->beginError!==null)
+            throw new PDOException($this->beginError);
         $this->inTransactionFlag=true;
         return true;
     }

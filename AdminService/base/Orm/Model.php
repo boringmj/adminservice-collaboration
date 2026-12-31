@@ -5,6 +5,7 @@ namespace base\Orm;
 use base\Database\Db;
 use base\Database\Exception\QueryException;
 use base\Database\Query\Query;
+use base\Database\Result\ResultInterface;
 use ReflectionMethod;
 use ReflectionNamedType;
 use Throwable;
@@ -128,6 +129,12 @@ abstract class Model {
      * @var bool
      */
     protected bool $exists=false;
+
+    /**
+     * 最近一次保存操作的执行结果
+     * @var ResultInterface|null
+     */
+    private ?ResultInterface $lastSaveResult=null;
 
     /**
      * 是否自动维护时间戳
@@ -367,7 +374,12 @@ abstract class Model {
             $query->whereNull(static::deletedAtField());
         $result=static::db()->query($query);
         if(!$result->isSuccess())
-            throw new QueryException($result->getError(),100712);
+            throw new QueryException(
+                $result->getError(),
+                0,
+                array('error'=>$result->getError()),
+                $result->getErrorException()
+            );
         $rows=$result->getResults()->toArray();
         if(empty($rows))
             return null;
@@ -773,12 +785,23 @@ abstract class Model {
     }
 
     /**
+     * 获取最近一次保存操作的执行结果
+     *
+     * @access public
+     * @return ResultInterface|null
+     */
+    public function getLastSaveResult(): ?ResultInterface {
+        return $this->lastSaveResult;
+    }
+
+    /**
      * 保存(已存在则更新, 否则插入)
      *
      * @access public
      * @return bool
      */
     public function save(): bool {
+        $this->lastSaveResult=null;
         if($this->exists)
             return $this->updateExisting();
         return $this->insertNew();
@@ -926,6 +949,7 @@ abstract class Model {
         if(static::usesSoftDelete())
             $query->whereNull(static::deletedAtField());
         $result=static::db()->query($query);
+        $this->lastSaveResult=$result;
         // 0 行受影响(记录已不存在或并发下状态已变化)返回 false 并回滚内存刷新, 与 delete()/restore() 一致
         if(!$result->isSuccess()||$result->getAffectedRows()<1) {
             if($updatedField!==null) {
@@ -982,6 +1006,7 @@ abstract class Model {
         $result=static::db()->query(
             Query::insert($this->attributes)->from(static::tableName())
         );
+        $this->lastSaveResult=$result;
         if(!$result->isSuccess())
             return false;
         $primaryKey=static::$primaryKey;

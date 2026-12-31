@@ -181,7 +181,7 @@ class DbalMediumFixTest extends TestCase {
                     Query::select()->from('users')->where('age',$values,$operator);
                     $this->fail($operator.' 应拒绝 '.$label);
                 } catch(QueryException $e) {
-                    $this->assertSame(100510,$e->getCode(),$operator.' '.$label);
+                    $this->assertSame('BETWEEN operator requires an ordered array of two values.',$e->getMessage(),$operator.' '.$label);
                     $this->assertSame($operator,$e->getData()['operator']??null,$operator.' '.$label);
                 }
             }
@@ -223,7 +223,8 @@ class DbalMediumFixTest extends TestCase {
             (new MysqlCompiler())->compile($definition,new CompilerContext(new MysqlDialect()));
             $this->fail('编译器应拒绝非顺序 BETWEEN 值');
         } catch(QueryException $e) {
-            $this->assertSame(100510,$e->getCode());
+            $this->assertSame('BETWEEN requires an ordered array of two values.',$e->getMessage());
+            $this->assertSame('BETWEEN',$e->getData()['operator']??null);
         }
     }
 

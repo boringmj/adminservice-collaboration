@@ -38,6 +38,12 @@ interface ResultInterface {
     public function getError(): string;
 
     /**
+     * 获取执行失败时捕获的原始异常
+     * @return \Throwable|null
+     */
+    public function getErrorException(): ?\Throwable;
+
+    /**
      * 获取受影响的行数
      * @return int
      */

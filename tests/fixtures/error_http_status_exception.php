@@ -12,5 +12,5 @@ use AdminService\Error;
 use AdminService\Http\InvalidInputException;
 
 Error::register(null,false);
-Error::handleException(new InvalidInputException('bad input',100401,array('json_error'=>4)));
+Error::handleException(new InvalidInputException('bad input',0,array('json_error'=>4)));
 echo '|STATUS|'.http_response_code();

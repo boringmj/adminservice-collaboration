@@ -76,11 +76,11 @@ final class Join {
     public function __construct(JoinType|string $type,Table $table,array $conditions) {
         $type=$type instanceof JoinType?$type->value:strtolower($type);
         if(JoinType::tryFrom($type)===null)
-            throw new QueryException('Unsupported join type.',100511,array(
+            throw new QueryException('Unsupported join type.',0,array(
                 'type'=>$type
             ));
         if(empty($conditions))
-            throw new QueryException('Join requires at least one condition.',100512);
+            throw new QueryException('Join requires at least one condition.');
         $normalized=array();
         foreach($conditions as $condition) {
             $operator=$condition[1]??null;
@@ -91,7 +91,7 @@ final class Join {
             else
                 $operator=null;
             if($operator===null||!in_array($operator,self::OPERATORS,true))
-                throw new QueryException('Unsupported join operator.',100512,array(
+                throw new QueryException('Unsupported join operator.',0,array(
                     'condition'=>$condition
                 ));
             $condition[1]=$operator;

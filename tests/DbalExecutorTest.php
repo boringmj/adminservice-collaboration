@@ -3,6 +3,7 @@
 namespace Tests;
 
 use PDO;
+use PDOException;
 use PHPUnit\Framework\TestCase;
 
 use base\Database\Execution\PdoSqlExecutor;
@@ -49,6 +50,7 @@ class DbalExecutorTest extends TestCase {
         $this->assertSame('SELECT * FROM `users`',$result->getSql());
         $this->assertSame([],$result->getParams());
         $this->assertSame([['id'=>1,'name'=>'a'],['id'=>2,'name'=>'b']],$result->getResults()->toArray());
+        $this->assertNull($result->getErrorException());
     }
 
     /**
@@ -80,6 +82,10 @@ class DbalExecutorTest extends TestCase {
         $this->assertFalse($result->isSuccess());
         $this->assertSame('syntax error',$result->getError());
         $this->assertSame(0,$result->getAffectedRows());
+        $error=$result->getErrorException();
+        $this->assertInstanceOf(PDOException::class,$error);
+        if($error instanceof PDOException)
+            $this->assertSame('syntax error',$error->getMessage());
     }
 
     /**
@@ -177,6 +183,7 @@ class DbalExecutorTest extends TestCase {
         ));
         $this->assertFalse($result->isSuccess());
         $this->assertStringContainsString('mix',$result->getError());
+        $this->assertInstanceOf(PDOException::class,$result->getErrorException());
     }
 
     /**

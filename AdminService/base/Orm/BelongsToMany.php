@@ -162,7 +162,7 @@ class BelongsToMany extends Relation {
      */
     public function paginate(int $perPage=15,int $page=1): Paginator {
         if($perPage<1)
-            throw new QueryException('Invalid per page.',100701,array(
+            throw new QueryException('Invalid per page.',0,array(
                 'per_page'=>$perPage
             ));
         $page=max(1,$page);
@@ -185,7 +185,7 @@ class BelongsToMany extends Relation {
     public function create(array $data): Model {
         $parentKey=$this->parent->getAttribute($this->parentKey);
         if($parentKey===null)
-            throw new OrmException('Cannot create related record: parent is not persisted.',100723);
+            throw new OrmException('Cannot create related record: parent is not persisted.');
         // 先建相关模型, 再写中间表(两步, 非原子; 需要原子性时请在同一 Db 上包裹事务)
         $model=new ($this->modelClass)();
         $model->fill($data);
@@ -197,11 +197,11 @@ class BelongsToMany extends Relation {
             ))->from($this->pivotTable)
         );
         if(!$result->isSuccess())
-            throw new OrmException('Related pivot create failed.',100734,array(
+            throw new OrmException('Related pivot create failed.',0,array(
                 'model'=>$this->modelClass,
                 'pivot_table'=>$this->pivotTable,
                 'error'=>$result->getError()
-            ));
+            ),$result->getErrorException());
         return $model;
     }
 
@@ -219,8 +219,7 @@ class BelongsToMany extends Relation {
     public function update(array $data): int {
         throw new OrmException(
             'Cannot bulk update through belongsToMany relation: association changes belong to the pivot table. '
-            .'Query the related model directly instead.',
-            100724
+            .'Query the related model directly instead.'
         );
     }
 
@@ -236,8 +235,7 @@ class BelongsToMany extends Relation {
     public function delete(): int {
         throw new OrmException(
             'Cannot delete through belongsToMany relation: related records may be shared by other parents. '
-            .'Manage associations via the pivot table (attach/detach) instead.',
-            100725
+            .'Manage associations via the pivot table (attach/detach) instead.'
         );
     }
 
@@ -250,8 +248,7 @@ class BelongsToMany extends Relation {
      */
     public function forceDelete(): int {
         throw new OrmException(
-            'Cannot force delete through belongsToMany relation: related records may be shared by other parents.',
-            100726
+            'Cannot force delete through belongsToMany relation: related records may be shared by other parents.'
         );
     }
 
@@ -271,7 +268,7 @@ class BelongsToMany extends Relation {
     public function attach(mixed $ids): void {
         $parentKey=$this->parent->getAttribute($this->parentKey);
         if($parentKey===null)
-            throw new OrmException('Cannot attach related records: parent is not persisted.',100730);
+            throw new OrmException('Cannot attach related records: parent is not persisted.');
         $rows=$this->buildPivotRows($parentKey,$ids);
         if(empty($rows))
             return;
@@ -279,10 +276,10 @@ class BelongsToMany extends Relation {
             Query::insert($this->padPivotRows($rows))->from($this->pivotTable)
         );
         if(!$result->isSuccess())
-            throw new OrmException('Related pivot attach failed.',100735,array(
+            throw new OrmException('Related pivot attach failed.',0,array(
                 'pivot_table'=>$this->pivotTable,
                 'error'=>$result->getError()
-            ));
+            ),$result->getErrorException());
     }
 
     /**
@@ -300,7 +297,7 @@ class BelongsToMany extends Relation {
     public function detach(mixed $ids=null): int {
         $parentKey=$this->parent->getAttribute($this->parentKey);
         if($parentKey===null)
-            throw new OrmException('Cannot detach related records: parent is not persisted.',100731);
+            throw new OrmException('Cannot detach related records: parent is not persisted.');
         // 空主键列表没有要解除的关联, 直接返回, 避免空 IN 查询
         if(is_array($ids)&&$ids===array())
             return 0;
@@ -311,10 +308,10 @@ class BelongsToMany extends Relation {
         }
         $result=$this->db->query($query);
         if(!$result->isSuccess())
-            throw new OrmException('Related pivot detach failed.',100736,array(
+            throw new OrmException('Related pivot detach failed.',0,array(
                 'pivot_table'=>$this->pivotTable,
                 'error'=>$result->getError()
-            ));
+            ),$result->getErrorException());
         return $result->getAffectedRows();
     }
 
@@ -334,7 +331,7 @@ class BelongsToMany extends Relation {
     public function sync(mixed $ids,bool $detaching=true): array {
         $parentKey=$this->parent->getAttribute($this->parentKey);
         if($parentKey===null)
-            throw new OrmException('Cannot sync related records: parent is not persisted.',100732);
+            throw new OrmException('Cannot sync related records: parent is not persisted.');
         $rows=$this->buildPivotRows($parentKey,$ids);
         // 主键统一转字符串比较, 避免跨驱动 int/string 类型差异误判
         $targetSet=array();
@@ -360,10 +357,10 @@ class BelongsToMany extends Relation {
                     ->whereIn($this->relatedPivotKey,$toDetach)
             );
             if(!$result->isSuccess())
-                throw new OrmException('Related pivot sync delete failed.',100738,array(
+                throw new OrmException('Related pivot sync delete failed.',0,array(
                     'pivot_table'=>$this->pivotTable,
                     'error'=>$result->getError()
-                ));
+                ),$result->getErrorException());
         }
         // 待插入: 目标有但当前无
         $toAttach=array();
@@ -374,10 +371,10 @@ class BelongsToMany extends Relation {
         if(!empty($toAttach)) {
             $result=$this->db->query(Query::insert($this->padPivotRows($toAttach))->from($this->pivotTable));
             if(!$result->isSuccess())
-                throw new OrmException('Related pivot sync insert failed.',100739,array(
+                throw new OrmException('Related pivot sync insert failed.',0,array(
                     'pivot_table'=>$this->pivotTable,
                     'error'=>$result->getError()
-                ));
+                ),$result->getErrorException());
         }
         // 按输入顺序返回同步后的主键(保持原始类型)
         return array_values($targetOrder);
@@ -525,10 +522,10 @@ class BelongsToMany extends Relation {
                 ->where($this->foreignPivotKey,$parentKey)
         );
         if(!$result->isSuccess())
-            throw new OrmException('Related pivot read failed.',100737,array(
+            throw new OrmException('Related pivot read failed.',0,array(
                 'pivot_table'=>$this->pivotTable,
                 'error'=>$result->getError()
-            ));
+            ),$result->getErrorException());
         $keys=array();
         foreach($result->getResults() as $row)
             $keys[]=$row[$this->relatedPivotKey];
@@ -550,10 +547,10 @@ class BelongsToMany extends Relation {
                 ->whereIn($this->foreignPivotKey,$parentKeys)
         );
         if(!$result->isSuccess())
-            throw new OrmException('Related pivot read failed.',100740,array(
+            throw new OrmException('Related pivot read failed.',0,array(
                 'pivot_table'=>$this->pivotTable,
                 'error'=>$result->getError()
-            ));
+            ),$result->getErrorException());
         return $result->getResults()->toArray();
     }
 

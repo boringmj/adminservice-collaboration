@@ -70,7 +70,7 @@ final class PdoSqlExecutor implements SqlExecutorInterface {
                 : null;
             return new Result(true,$sql,$params,new AbstractCollection(),'',$affected,$lastInsertId);
         } catch(PDOException $e) {
-            return new Result(false,$sql,$params,new AbstractCollection(),$e->getMessage(),0);
+            return new Result(false,$sql,$params,new AbstractCollection(),$e->getMessage(),0,null,$e);
         }
     }
 

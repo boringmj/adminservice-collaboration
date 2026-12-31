@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use PDOException;
 use PHPUnit\Framework\TestCase;
 
 use base\Database\Connection\PdoConnectionManager;
@@ -62,6 +63,29 @@ class RelationTest extends TestCase {
         };
         $manager=new PdoConnectionManager(new PdoConnectionPool($factory),$factory);
         return new Db($manager);
+    }
+
+    /**
+     * 断言中间表操作失败时抛出带原始 PDO 异常的 OrmException
+     *
+     * @access private
+     * @param callable(): void $operation 待执行操作
+     * @param string $message 预期异常消息
+     * @return void
+     */
+    private function assertPivotFailure(callable $operation,string $message): void {
+        try {
+            $operation();
+            $this->fail('预期抛出 OrmException');
+        } catch(OrmException $e) {
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(PDOException::class,$previous);
+            if($previous instanceof PDOException)
+                $this->assertSame('Simulated execution failure.',$previous->getMessage());
+            $this->assertSame($message,$e->getMessage());
+            $this->assertSame('role_user',$e->getData()['pivot_table']??null);
+            $this->assertSame('Simulated execution failure.',$e->getData()['error']??null);
+        }
     }
 
     /**
@@ -132,7 +156,9 @@ class RelationTest extends TestCase {
             $post->user;
             $this->fail('外键为 null 的 belongsTo 访问应抛异常');
         } catch(OrmException $e) {
-            $this->assertSame(100720,$e->getCode());
+            $this->assertSame('Cannot query belongsTo relation: foreign key is null.',$e->getMessage());
+            $this->assertSame('user_id',$e->getData()['foreign_key']??null);
+            $this->assertSame(Post::class,$e->getData()['model']??null);
         }
         $this->assertSame(array(),$this->pdo->executed,'不应发出 IS NULL 查询');
     }
@@ -301,9 +327,17 @@ class RelationTest extends TestCase {
         $this->pdo->selectRowsQueue=[
             [['id'=>1,'name'=>'a','age'=>1,'status'=>1]],
         ];
-        $this->expectException(OrmException::class);
-        $this->expectExceptionCode(100741);
-        User::query()->with('latestPosts')->get();
+        try {
+            User::query()->with('latestPosts')->get();
+            $this->fail('带数量限制的关系预加载应抛异常');
+        } catch(OrmException $e) {
+            $this->assertSame(
+                'Cannot eager load relation "latestPosts": limit/offset on relation cannot be expressed in batch preloading.',
+                $e->getMessage()
+            );
+            $this->assertSame('latestPosts',$e->getData()['relation']??null);
+            $this->assertSame(Post::class,$e->getData()['model']??null);
+        }
     }
 
     /**
@@ -746,8 +780,15 @@ class RelationTest extends TestCase {
     public function testRelationWriteHasManyCreateThrowsWhenSaveFails(): void {
         $this->pdo->error='insert failed';
         $user=User::newFromRow(array('id'=>1,'name'=>'张三'));
-        $this->expectException(OrmException::class);
-        $user->posts()->create(array('title'=>'p1'));
+        try {
+            $user->posts()->create(array('title'=>'p1'));
+            $this->fail('关联写入失败应抛出 OrmException');
+        } catch(OrmException $e) {
+            $this->assertSame('Related record create failed.',$e->getMessage());
+            $this->assertSame(Post::class,$e->getData()['model']??null);
+            $this->assertSame('insert failed',$e->getData()['error']??null);
+            $this->assertInstanceOf(PDOException::class,$e->getPrevious());
+        }
     }
 
     /**
@@ -757,8 +798,15 @@ class RelationTest extends TestCase {
     public function testRelationWriteHasOneCreateThrowsWhenSaveFails(): void {
         $this->pdo->error='insert failed';
         $user=User::newFromRow(array('id'=>1,'name'=>'张三'));
-        $this->expectException(OrmException::class);
-        $user->profile()->create(array('bio'=>'x'));
+        try {
+            $user->profile()->create(array('bio'=>'x'));
+            $this->fail('关联写入失败应抛出 OrmException');
+        } catch(OrmException $e) {
+            $this->assertSame('Related record create failed.',$e->getMessage());
+            $this->assertSame(Profile::class,$e->getData()['model']??null);
+            $this->assertSame('insert failed',$e->getData()['error']??null);
+            $this->assertInstanceOf(PDOException::class,$e->getPrevious());
+        }
     }
 
     /**
@@ -768,8 +816,15 @@ class RelationTest extends TestCase {
     public function testBelongsToManyCreateThrowsWhenSaveFails(): void {
         $this->pdo->error='insert failed';
         $user=User::newFromRow(array('id'=>1,'name'=>'张三'));
-        $this->expectException(OrmException::class);
-        $user->roles()->create(array('name'=>'staff','status'=>1));
+        try {
+            $user->roles()->create(array('name'=>'staff','status'=>1));
+            $this->fail('关联写入失败应抛出 OrmException');
+        } catch(OrmException $e) {
+            $this->assertSame('Related record create failed.',$e->getMessage());
+            $this->assertSame(Role::class,$e->getData()['model']??null);
+            $this->assertSame('insert failed',$e->getData()['error']??null);
+            $this->assertInstanceOf(PDOException::class,$e->getPrevious());
+        }
     }
 
     /**
@@ -784,7 +839,14 @@ class RelationTest extends TestCase {
             $user->roles()->create(array('name'=>'staff','status'=>1));
             $this->fail('Expected OrmException.');
         } catch(OrmException $e) {
-            $this->assertSame(100734,$e->getCode());
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(PDOException::class,$previous);
+            if($previous instanceof PDOException)
+                $this->assertSame('Simulated execution failure.',$previous->getMessage());
+            $this->assertSame('Related pivot create failed.',$e->getMessage());
+            $this->assertSame(Role::class,$e->getData()['model']??null);
+            $this->assertSame('role_user',$e->getData()['pivot_table']??null);
+            $this->assertSame('Simulated execution failure.',$e->getData()['error']??null);
         }
         // 相关模型已插入，中间表失败不应被吞掉
         $this->assertCount(1,$this->pdo->executed);
@@ -797,9 +859,9 @@ class RelationTest extends TestCase {
     public function testBelongsToManyAttachThrowsWhenPivotInsertFails(): void {
         $this->pdo->errorOnExecution=1;
         $user=User::newFromRow(array('id'=>1,'name'=>'张三'));
-        $this->expectException(OrmException::class);
-        $this->expectExceptionCode(100735);
-        $user->roles()->attach(array(1,2));
+        $this->assertPivotFailure(function() use ($user): void {
+            $user->roles()->attach(array(1,2));
+        },'Related pivot attach failed.');
     }
 
     /**
@@ -809,9 +871,9 @@ class RelationTest extends TestCase {
     public function testBelongsToManyDetachThrowsWhenPivotDeleteFails(): void {
         $this->pdo->errorOnExecution=1;
         $user=User::newFromRow(array('id'=>1,'name'=>'张三'));
-        $this->expectException(OrmException::class);
-        $this->expectExceptionCode(100736);
-        $user->roles()->detach(array(1));
+        $this->assertPivotFailure(function() use ($user): void {
+            $user->roles()->detach(array(1));
+        },'Related pivot detach failed.');
     }
 
     /**
@@ -824,9 +886,9 @@ class RelationTest extends TestCase {
     public function testBelongsToManySyncThrowsWhenPivotReadFails(): void {
         $this->pdo->errorOnExecution=1;
         $user=User::newFromRow(array('id'=>1,'name'=>'张三'));
-        $this->expectException(OrmException::class);
-        $this->expectExceptionCode(100737);
-        $user->roles()->sync(array(1,2));
+        $this->assertPivotFailure(function() use ($user): void {
+            $user->roles()->sync(array(1,2));
+        },'Related pivot read failed.');
     }
 
     /**
@@ -839,9 +901,9 @@ class RelationTest extends TestCase {
         );
         $this->pdo->errorOnExecution=2;
         $user=User::newFromRow(array('id'=>1,'name'=>'张三'));
-        $this->expectException(OrmException::class);
-        $this->expectExceptionCode(100738);
-        $user->roles()->sync(array(2,3));
+        $this->assertPivotFailure(function() use ($user): void {
+            $user->roles()->sync(array(2,3));
+        },'Related pivot sync delete failed.');
     }
 
     /**
@@ -854,9 +916,9 @@ class RelationTest extends TestCase {
         );
         $this->pdo->errorOnExecution=2;
         $user=User::newFromRow(array('id'=>1,'name'=>'张三'));
-        $this->expectException(OrmException::class);
-        $this->expectExceptionCode(100739);
-        $user->roles()->sync(array(1,2));
+        $this->assertPivotFailure(function() use ($user): void {
+            $user->roles()->sync(array(1,2));
+        },'Related pivot sync insert failed.');
     }
 
     /**
@@ -868,9 +930,9 @@ class RelationTest extends TestCase {
             array(array('id'=>1,'name'=>'a','age'=>1,'status'=>1)),
         );
         $this->pdo->errorOnExecution=2;
-        $this->expectException(OrmException::class);
-        $this->expectExceptionCode(100740);
-        User::query()->with('roles')->get();
+        $this->assertPivotFailure(function(): void {
+            User::query()->with('roles')->get();
+        },'Related pivot read failed.');
     }
 
 }

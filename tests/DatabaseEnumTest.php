@@ -75,9 +75,13 @@ class DatabaseEnumTest extends TestCase {
      * @return void
      */
     public function testInvalidOperatorThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100508);
-        Query::select()->from('users')->where('age',18,'BOGUS');
+        try {
+            Query::select()->from('users')->where('age',18,'BOGUS');
+            $this->fail('非法操作符应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Unsupported where operator.',$e->getMessage());
+            $this->assertSame('BOGUS',$e->getData()['operator']??null);
+        }
     }
 
     /**
@@ -116,9 +120,13 @@ class DatabaseEnumTest extends TestCase {
      * @return void
      */
     public function testInvalidJoinTypeThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100511);
-        Query::select()->from('users')->join('sideways','orders',array(array('users.id','=','orders.user_id')));
+        try {
+            Query::select()->from('users')->join('sideways','orders',array(array('users.id','=','orders.user_id')));
+            $this->fail('非法关联类型应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Unsupported join type.',$e->getMessage());
+            $this->assertSame('sideways',$e->getData()['type']??null);
+        }
     }
 
     /**
@@ -127,9 +135,13 @@ class DatabaseEnumTest extends TestCase {
      * @return void
      */
     public function testInvalidJoinOperatorThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100512);
-        Query::select()->from('users')->join(JoinType::Inner,'orders',array(array('users.id','BOGUS','orders.user_id')));
+        try {
+            Query::select()->from('users')->join(JoinType::Inner,'orders',array(array('users.id','BOGUS','orders.user_id')));
+            $this->fail('非法关联操作符应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Unsupported join operator.',$e->getMessage());
+            $this->assertSame('BOGUS',$e->getData()['operator']??null);
+        }
     }
 
     /**
@@ -153,9 +165,13 @@ class DatabaseEnumTest extends TestCase {
      * @return void
      */
     public function testInvalidOrderDirectionThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100513);
-        Query::select()->from('users')->order('id','sideways');
+        try {
+            Query::select()->from('users')->order('id','sideways');
+            $this->fail('非法排序方向应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Invalid order direction.',$e->getMessage());
+            $this->assertSame('SIDEWAYS',$e->getData()['direction']??null);
+        }
     }
 
     /**
@@ -185,9 +201,13 @@ class DatabaseEnumTest extends TestCase {
      * @return void
      */
     public function testInvalidStatementTypeThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100701);
-        $this->compile(Query::select()->from('users')->type(99));
+        try {
+            $this->compile(Query::select()->from('users')->type(99));
+            $this->fail('非法语句类型应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Invalid statement type.',$e->getMessage());
+            $this->assertSame(99,$e->getData()['type']??null);
+        }
     }
 
     /**
@@ -223,9 +243,13 @@ class DatabaseEnumTest extends TestCase {
      * @return void
      */
     public function testStatementDefinitionInvalidLockThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100515);
-        new StatementDefinition(StatementType::SELECT,lock:'sideways');
+        try {
+            new StatementDefinition(StatementType::SELECT,lock:'sideways');
+            $this->fail('非法行锁类型应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Invalid lock type.',$e->getMessage());
+            $this->assertSame('sideways',$e->getData()['type']??null);
+        }
     }
 
     /**
@@ -234,9 +258,13 @@ class DatabaseEnumTest extends TestCase {
      * @return void
      */
     public function testInvalidLockTypeThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100515);
-        Query::select()->from('users')->lock('sideways');
+        try {
+            Query::select()->from('users')->lock('sideways');
+            $this->fail('非法行锁类型应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Invalid lock type.',$e->getMessage());
+            $this->assertSame('sideways',$e->getData()['type']??null);
+        }
     }
 
     /**

@@ -80,9 +80,9 @@ final class Repository implements ConfigInterface {
                 $segments=explode('.',$key);
                 $found=null;
                 if(!$this->lookup($this->effective,$segments,$found))
-                    throw new ConfigException('配置项 "'.$key.'" 不存在, env 的路径键只能覆盖已存在的配置项',100908);
+                    throw new ConfigException('配置项 "'.$key.'" 不存在, env 的路径键只能覆盖已存在的配置项');
                 if(is_array($found))
-                    throw new ConfigException('配置项 "'.$key.'" 是数组节点, 覆盖值只能是标量',100909);
+                    throw new ConfigException('配置项 "'.$key.'" 是数组节点, 覆盖值只能是标量');
                 $this->writeNode($this->effective,$segments,$this->castEnvToFileType($key,$env_value,$found));
             }
     }
@@ -215,7 +215,7 @@ final class Repository implements ConfigInterface {
         $segments=explode('.',$key);
         $found=null;
         if(!$this->lookup($this->effective,$segments,$found))
-            throw new ConfigException('配置项 "'.$key.'" 不存在',100905);
+            throw new ConfigException('配置项 "'.$key.'" 不存在');
         $this->writeNode($this->effective,$segments,$value);
     }
 
@@ -291,8 +291,7 @@ final class Repository implements ConfigInterface {
             if(!is_string($env_value))
                 throw new ConfigException(
                     '配置项 "'.$key.'" 的 env 覆盖值 '.var_export($env_value,true).
-                        ' 无法转换为配置文件里的类型('.get_debug_type($file_value).')',
-                    100907
+                        ' 无法转换为配置文件里的类型('.get_debug_type($file_value).')'
                 );
             return $env_value;
         }
@@ -301,8 +300,7 @@ final class Repository implements ConfigInterface {
             ||(is_string($file_value)&&!is_string($env_value)))
             throw new ConfigException(
                 '配置项 "'.$key.'" 的 env 覆盖值 '.var_export($env_value,true).
-                    ' 无法转换为配置文件里的类型('.gettype($file_value).')',
-                100907
+                    ' 无法转换为配置文件里的类型('.gettype($file_value).')'
             );
         if(is_int($file_value)||is_float($file_value))
             return is_int($file_value)?(int)$env_value:(float)$env_value;

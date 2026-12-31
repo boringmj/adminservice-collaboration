@@ -86,7 +86,7 @@ final class SqlWriter {
     public function param(mixed $value): string {
         if($this->inline) {
             if(!($this->dialect instanceof InlineQuotingInterface))
-                throw new CompilerException('Dialect does not support inline param.',100508,array(
+                throw new CompilerException('Dialect does not support inline param.',0,array(
                     'dialect'=>$this->dialect->getName()
                 ));
             return $this->dialect->quoteValue($value);

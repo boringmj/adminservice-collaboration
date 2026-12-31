@@ -319,7 +319,7 @@ class Query implements QueryInterface {
      */
     public function whereIn(string|Field $field,array $values,bool $not=false): static {
         if(empty($values))
-            throw new QueryException('IN requires a non-empty array.',100509,array(
+            throw new QueryException('IN requires a non-empty array.',0,array(
                 'field'=>(string)$field
             ));
         return $this->addWhere(Where::leaf($this->resolveField($field),$not?Operator::NOT_IN:Operator::IN,$values));
@@ -428,7 +428,7 @@ class Query implements QueryInterface {
         $conditions=array();
         foreach($on as $value) {
             if(!is_array($value))
-                throw new QueryException('Invalid join condition.',100512,array(
+                throw new QueryException('Invalid join condition.',0,array(
                     'condition'=>$value
                 ));
             if(isset($value['left'])) {
@@ -442,16 +442,16 @@ class Query implements QueryInterface {
             }
             // 左侧必须为字段引用; 右侧可为字段引用、字面量或标量值
             if($left===null||(!is_string($left)&&!$left instanceof Field))
-                throw new QueryException('Invalid join condition left side.',100512,array(
+                throw new QueryException('Invalid join condition left side.',0,array(
                     'condition'=>$value
                 ));
             if($right===null||(!is_scalar($right)&&!$right instanceof Field&&!$right instanceof Literal))
-                throw new QueryException('Invalid join condition right side.',100512,array(
+                throw new QueryException('Invalid join condition right side.',0,array(
                     'condition'=>$value
                 ));
             $operator=$operator instanceof Operator?$operator->value:strtoupper($operator);
             if(!in_array($operator,self::JOIN_OPERATORS,true))
-                throw new QueryException('Unsupported join operator.',100512,array(
+                throw new QueryException('Unsupported join operator.',0,array(
                     'condition'=>$value,
                     'operator'=>$operator
                 ));
@@ -479,7 +479,7 @@ class Query implements QueryInterface {
     public function order(string|Field $field,OrderDirection|string $direction=OrderDirection::ASC): static {
         $direction=$direction instanceof OrderDirection?$direction->value:strtoupper($direction);
         if(OrderDirection::tryFrom($direction)===null)
-            throw new QueryException('Invalid order direction.',100513,array(
+            throw new QueryException('Invalid order direction.',0,array(
                 'direction'=>$direction
             ));
         $this->order[]=array($this->resolveField($field),$direction);
@@ -531,7 +531,7 @@ class Query implements QueryInterface {
      */
     public function limit(int $limit,?int $offset=null): static {
         if($limit<0||($offset!==null&&$offset<0))
-            throw new QueryException('Invalid limit/offset.',100514,array(
+            throw new QueryException('Invalid limit/offset.',0,array(
                 'limit'=>$limit,
                 'offset'=>$offset
             ));
@@ -550,7 +550,7 @@ class Query implements QueryInterface {
      */
     public function offset(int $offset): static {
         if($offset<0)
-            throw new QueryException('Invalid offset.',100514,array(
+            throw new QueryException('Invalid offset.',0,array(
                 'offset'=>$offset
             ));
         $this->offset=$offset;
@@ -567,7 +567,7 @@ class Query implements QueryInterface {
     public function lock(LockType|string $type=LockType::Update): static {
         $type=$type instanceof LockType?$type->value:strtolower($type);
         if(LockType::tryFrom($type)===null)
-            throw new QueryException('Invalid lock type.',100515,array(
+            throw new QueryException('Invalid lock type.',0,array(
                 'type'=>$type
             ));
         $this->lock=$type;
@@ -782,7 +782,7 @@ class Query implements QueryInterface {
             return Field::column($parts[0]);
         if(count($parts)===2&&$parts[0]!==''&&$parts[1]!=='')
             return Field::qualified($parts[0],$parts[1]);
-        throw new QueryException('Invalid field format.',100506,array(
+        throw new QueryException('Invalid field format.',0,array(
             'field'=>$field
         ));
     }
@@ -806,12 +806,12 @@ class Query implements QueryInterface {
         }
         $parts=explode(' ',trim($table));
         if(count($parts)>2)
-            throw new QueryException('Invalid table format.',100507,array(
+            throw new QueryException('Invalid table format.',0,array(
                 'table'=>$table
             ));
         $name=trim($parts[0],'`');
         if($name==='')
-            throw new QueryException('Invalid table format.',100507,array(
+            throw new QueryException('Invalid table format.',0,array(
                 'table'=>$table
             ));
         if(isset($parts[1]))

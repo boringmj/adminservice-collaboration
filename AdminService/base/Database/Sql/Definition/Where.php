@@ -102,17 +102,17 @@ final class Where {
         if($operator===Operator::EQ_ALT->value)
             $operator=Operator::EQ->value;
         if(!in_array($operator,self::OPERATORS,true))
-            throw new QueryException('Unsupported where operator.',100508,array(
+            throw new QueryException('Unsupported where operator.',0,array(
                 'operator'=>$operator
             ));
         // 按操作符校验操作数类型
         if(in_array($operator,array(Operator::IN->value,Operator::NOT_IN->value),true)&&!is_array($value))
-            throw new QueryException('IN operator requires an array value.',100509,array(
+            throw new QueryException('IN operator requires an array value.',0,array(
                 'operator'=>$operator
             ));
         if(in_array($operator,array(Operator::BETWEEN->value,Operator::NOT_BETWEEN->value),true)
             &&(!is_array($value)||count($value)!==2||!array_is_list($value)))
-            throw new QueryException('BETWEEN operator requires an ordered array of two values.',100510,array(
+            throw new QueryException('BETWEEN operator requires an ordered array of two values.',0,array(
                 'operator'=>$operator,
                 'value'=>$value
             ));
@@ -124,7 +124,7 @@ final class Where {
             Operator::BETWEEN->value,
             Operator::NOT_BETWEEN->value
         ),true)&&is_array($value))
-            throw new QueryException('Operator does not support array value.',100509,array(
+            throw new QueryException('Operator does not support array value.',0,array(
                 'operator'=>$operator
             ));
         $instance=new static();
@@ -148,7 +148,7 @@ final class Where {
     public static function group(string $connector,array $conditions): static {
         $connector=strtoupper($connector);
         if($connector!=='AND'&&$connector!=='OR')
-            throw new QueryException('Unsupported where connector.',100508,array(
+            throw new QueryException('Unsupported where connector.',0,array(
                 'connector'=>$connector
             ));
         $instance=new static();

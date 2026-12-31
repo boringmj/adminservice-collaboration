@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use PDOException;
 use PHPUnit\Framework\TestCase;
 
 use base\Database\Connection\PdoConnectionManager;
@@ -181,8 +182,18 @@ class ModelTest extends TestCase {
      */
     public function testCreateThrowsWhenSaveFails(): void {
         $this->pdo->error='insert failed';
-        $this->expectException(OrmException::class);
-        User::create(array('name'=>'张三','age'=>20,'status'=>1));
+        try {
+            User::create(array('name'=>'张三','age'=>20,'status'=>1));
+            $this->fail('create 保存失败应抛出 OrmException');
+        } catch(OrmException $e) {
+            $this->assertSame('Model create failed.',$e->getMessage());
+            $this->assertSame(User::class,$e->getData()['model']??null);
+            $this->assertSame('insert failed',$e->getData()['error']??null);
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(PDOException::class,$previous);
+            if($previous instanceof PDOException)
+                $this->assertSame('insert failed',$previous->getMessage());
+        }
     }
 
     /**
@@ -1002,7 +1013,12 @@ class ModelTest extends TestCase {
             $this->pdo->error='Simulated failure.';
             try {
                 $call();
-            } catch(QueryException) {
+            } catch(QueryException $e) {
+                $this->assertSame('Simulated failure.',$e->getData()['error']??null,$name);
+                $previous=$e->getPrevious();
+                $this->assertInstanceOf(PDOException::class,$previous,$name);
+                if($previous instanceof PDOException)
+                    $this->assertSame('Simulated failure.',$previous->getMessage(),$name);
                 $thrown[]=$name;
             }
         }
@@ -1033,7 +1049,12 @@ class ModelTest extends TestCase {
         try {
             $user->refresh();
             $this->fail('refresh 执行失败应抛出受控异常');
-        } catch(QueryException) {
+        } catch(QueryException $e) {
+            $this->assertSame('Simulated failure.',$e->getData()['error']??null);
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(PDOException::class,$previous);
+            if($previous instanceof PDOException)
+                $this->assertSame('Simulated failure.',$previous->getMessage());
         }
         $this->assertSame('张三',$user->name);
     }

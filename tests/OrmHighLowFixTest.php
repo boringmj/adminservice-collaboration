@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use PDOException;
 use PHPUnit\Framework\TestCase;
 
 use AdminService\common\HttpHelper;
@@ -9,6 +10,7 @@ use base\Database\Connection\PdoConnectionManager;
 use base\Database\Connection\PdoConnectionPool;
 use base\Database\Connection\PdoConnectionSession;
 use base\Database\Db;
+use base\Database\Exception\QueryException;
 use base\Database\Sql\Dialect\MysqlDialect;
 use base\Orm\Exception\OrmException;
 use Tests\Fixtures\FakePdo;
@@ -107,7 +109,13 @@ class OrmHighLowFixTest extends TestCase {
             $relation->get();
             $this->fail('中间表读取失败应抛异常');
         } catch(OrmException $e) {
-            $this->assertSame(100737,$e->getCode());
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(PDOException::class,$previous);
+            if($previous instanceof PDOException)
+                $this->assertSame('Simulated execution failure.',$previous->getMessage());
+            $this->assertSame('Related pivot read failed.',$e->getMessage());
+            $this->assertSame('role_user',$e->getData()['pivot_table']??null);
+            $this->assertSame('Simulated execution failure.',$e->getData()['error']??null);
         }
         $this->pdo->errorOnExecution=null;
         $this->pdo->selectRowsQueue=array(
@@ -161,9 +169,31 @@ class OrmHighLowFixTest extends TestCase {
             $post->user;
             $this->fail('外键为 null 的 belongsTo 直接访问应抛异常');
         } catch(OrmException $e) {
-            $this->assertSame(100720,$e->getCode());
+            $this->assertSame('Cannot query belongsTo relation: foreign key is null.',$e->getMessage());
+            $this->assertSame('user_id',$e->getData()['foreign_key']??null);
+            $this->assertSame(Post::class,$e->getData()['model']??null);
         }
         $this->assertCount(0,$this->pdo->executed);
+    }
+
+    /**
+     * 模型 refresh 失败时 QueryException 保留原始 PDOException 与错误文本
+     * @return void
+     */
+    public function testRefreshFailurePreservesPdoException(): void {
+        $post=Post::newFromRow(array('id'=>10,'title'=>'t'));
+        $this->pdo->error='refresh failed';
+        try {
+            $post->refresh();
+            $this->fail('refresh 失败应抛出 QueryException');
+        } catch(QueryException $e) {
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(PDOException::class,$previous);
+            if($previous instanceof PDOException)
+                $this->assertSame('refresh failed',$previous->getMessage());
+            $this->assertSame('refresh failed',$e->getMessage());
+            $this->assertSame('refresh failed',$e->getData()['error']??null);
+        }
     }
 
     /**

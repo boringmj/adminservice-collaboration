@@ -29,28 +29,28 @@ final class QueryStatementBuilder implements StatementBuilderInterface {
      */
     public function build(QueryInterface $query): StatementDefinitionInterface {
         if(!$query instanceof Query)
-            throw new QueryException('Unsupported query object.',100701,array(
+            throw new QueryException('Unsupported query object.',0,array(
                 'query'=>get_debug_type($query)
             ));
         $type=$query->getType();
         $statementType=StatementType::tryFrom($type);
         // 校验语句类型
         if($statementType===null)
-            throw new QueryException('Invalid statement type.',100701,array(
+            throw new QueryException('Invalid statement type.',0,array(
                 'type'=>$type
             ));
         // 校验主表
         if($query->getTable()===null)
-            throw new QueryException('Table not set.',100702);
+            throw new QueryException('Table not set.');
         // 更新/删除必须带查询条件
         if(($statementType===StatementType::UPDATE||$statementType===StatementType::DELETE)&&!$query->hasWhere())
-            throw new QueryException('Update/Delete must have where condition.',100703);
+            throw new QueryException('Update/Delete must have where condition.');
         // 插入必须携带数据
         if($statementType===StatementType::INSERT&&empty($query->getRows()))
-            throw new QueryException('Insert requires data.',100704);
+            throw new QueryException('Insert requires data.');
         // 更新必须携带数据
         if($statementType===StatementType::UPDATE&&empty($query->getSets()))
-            throw new QueryException('Update requires data.',100705);
+            throw new QueryException('Update requires data.');
         return new StatementDefinition(
             $type,
             $query->getTable(),

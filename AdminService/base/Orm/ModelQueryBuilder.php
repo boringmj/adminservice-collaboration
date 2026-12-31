@@ -497,7 +497,7 @@ class ModelQueryBuilder {
      */
     public function paginate(int $perPage=15,int $page=1): Paginator {
         if($perPage<1)
-            throw new QueryException('Invalid per page.',100701,array(
+            throw new QueryException('Invalid per page.',0,array(
                 'per_page'=>$perPage
             ));
         $page=max(1,$page);
@@ -527,11 +527,16 @@ class ModelQueryBuilder {
         $model=new ($this->modelClass)();
         $model->fill($data);
         // 复用模型的插入逻辑(自动时间戳/主键回填)
-        if(!$model->save())
-            throw new OrmException('Model create failed.',100733,array(
+        if(!$model->save()) {
+            $result=$model->getLastSaveResult();
+            $data=array(
                 'model'=>$this->modelClass,
                 'table'=>($this->modelClass)::tableName()
-            ));
+            );
+            if($result!==null)
+                $data['error']=$result->getError();
+            throw new OrmException('Model create failed.',0,$data,$result?->getErrorException());
+        }
         return $model;
     }
 
@@ -634,7 +639,7 @@ class ModelQueryBuilder {
      */
     private function assertWriteScope(): void {
         if(!$this->query->hasWhere())
-            throw new QueryException('Update/Delete must have where condition.',100703);
+            throw new QueryException('Update/Delete must have where condition.');
     }
 
     /**
@@ -670,7 +675,12 @@ class ModelQueryBuilder {
         $result=$this->db->query($query??$this->query);
         $this->lastResult=$result;
         if(!$result->isSuccess())
-            throw new QueryException($result->getError(),100712);
+            throw new QueryException(
+                $result->getError(),
+                0,
+                array('error'=>$result->getError()),
+                $result->getErrorException()
+            );
         return $result;
     }
 
@@ -737,7 +747,7 @@ class ModelQueryBuilder {
             throw new OrmException(
                 'Invalid eager load relation "'.$name.'" on model "'.get_class($first).
                 '": the method does not declare a Relation return type.',
-                100727,
+                0,
                 array('relation'=>$name,'model'=>get_class($first))
             );
         $relation=$first->{$name}();

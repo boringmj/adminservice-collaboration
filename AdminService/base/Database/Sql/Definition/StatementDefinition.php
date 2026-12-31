@@ -144,7 +144,7 @@ final class StatementDefinition implements StatementDefinitionInterface {
         elseif($lock!==null) {
             $normalized=strtolower($lock);
             if(LockType::tryFrom($normalized)===null)
-                throw new QueryException('Invalid lock type.',100515,array(
+                throw new QueryException('Invalid lock type.',0,array(
                     'type'=>$lock
                 ));
             $this->lock=$normalized;

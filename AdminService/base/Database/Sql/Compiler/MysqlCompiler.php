@@ -48,7 +48,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
         CompilerContextInterface $context
     ): CompiledStatementInterface {
         if(!$definition instanceof StatementDefinition)
-            throw new CompilerException('Unsupported statement definition.',100501,array(
+            throw new CompilerException('Unsupported statement definition.',0,array(
                 'definition'=>get_debug_type($definition)
             ));
         $inline=$context->hasFeature(CompileFeature::INLINE_PARAM);
@@ -79,7 +79,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
                 $this->compileDelete($definition,$context,$writer,$tableMap);
                 break;
             default:
-                throw new CompilerException('Unsupported statement type.',100501,array(
+                throw new CompilerException('Unsupported statement type.',0,array(
                     'type'=>$definition->getType()
                 ));
         }
@@ -146,7 +146,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
         if($definition->isDistinct()) {
             // COUNT(DISTINCT cols) 需要至少一个列
             if(empty($columns))
-                throw new QueryException('COUNT(DISTINCT) requires at least one column.',100504);
+                throw new QueryException('COUNT(DISTINCT) requires at least one column.');
             $distinct_fields=array();
             foreach($columns as $column)
                 $distinct_fields[]=$this->fieldSql($context,$column[0],$tableMap);
@@ -186,22 +186,22 @@ final class MysqlCompiler implements SqlCompilerInterface {
         $this->requireNoUnsupportedWriteClause($definition);
         $rows=$definition->getRows();
         if(empty($rows))
-            throw new QueryException('Insert requires data.',100504);
+            throw new QueryException('Insert requires data.');
         // 校验数据行均为数组
         foreach($rows as $row) {
             if(!is_array($row))
-                throw new QueryException('Insert rows must be arrays.',100504,array(
+                throw new QueryException('Insert rows must be arrays.',0,array(
                     'row'=>$row
                 ));
         }
         // 以第一行为基准确定列
         $columns=array_keys($rows[0]);
         if(empty($columns))
-            throw new QueryException('Insert requires at least one column.',100504);
+            throw new QueryException('Insert requires at least one column.');
         // 校验所有行的列保持一致
         foreach($rows as $row) {
             if(array_keys($row)!==$columns)
-                throw new QueryException('Insert rows must have the same columns.',100516);
+                throw new QueryException('Insert rows must have the same columns.');
         }
         // INSERT 不支持表别名, 仅写表名
         if($table->hasAlias())
@@ -244,7 +244,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
         $this->requireNoUnsupportedWriteClause($definition);
         $sets=$definition->getSets();
         if(empty($sets))
-            throw new QueryException('Update requires data.',100505);
+            throw new QueryException('Update requires data.');
         $this->requireWhere($definition,'Update must have where condition.');
         $writer->append('UPDATE '.$this->tableSql($context,$definition->getTable()).' SET ');
         $set_sqls=array();
@@ -330,7 +330,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
         foreach($joins as $join) {
             // MySQL 不支持 FULL JOIN, 在编译期报错
             if($join->getType()===JoinType::Full->value)
-                throw new CompilerException('MySQL does not support FULL JOIN.',100518,array(
+                throw new CompilerException('MySQL does not support FULL JOIN.',0,array(
                     'table'=>$join->getTable()->getName()
                 ));
             $writer->append(' '.$join->getKeyword().' '.$this->tableSql($context,$join->getTable()));
@@ -470,7 +470,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
             case Operator::NOT_IN:
                 $values=$where->getValue();
                 if(!is_array($values)||empty($values))
-                    throw new QueryException('IN requires a non-empty array value.',100509);
+                    throw new QueryException('IN requires a non-empty array value.');
                 $writer->append(' '.$operator.' (');
                 $placeholders=array();
                 foreach($values as $value)
@@ -481,7 +481,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
             case Operator::NOT_BETWEEN:
                 $values=$where->getValue();
                 if(!is_array($values)||count($values)!==2||!array_is_list($values))
-                    throw new QueryException('BETWEEN requires an ordered array of two values.',100510,array(
+                    throw new QueryException('BETWEEN requires an ordered array of two values.',0,array(
                         'operator'=>$operator,
                         'value'=>$values
                     ));
@@ -672,7 +672,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
         }
         // 标识符合法规则由方言定义
         if(!$context->getDialect()->isValidIdentifier($name))
-            throw new QueryException('Invalid identifier name.',100517,array(
+            throw new QueryException('Invalid identifier name.',0,array(
                 'kind'=>$kind,
                 'name'=>$name
             ));
@@ -690,7 +690,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
     private function requireTable(StatementDefinition $definition): Table {
         $table=$definition->getTable();
         if($table===null)
-            throw new QueryException('Table not set.',100502);
+            throw new QueryException('Table not set.');
         return $table;
     }
 
@@ -717,7 +717,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
         if($definition->getOffset()!==null)
             $clauses[]='OFFSET';
         if(!empty($clauses))
-            throw new QueryException('Unsupported clause for this statement type.',100519,array(
+            throw new QueryException('Unsupported clause for this statement type.',0,array(
                 'type'=>$definition->getType(),
                 'clause'=>implode(', ',$clauses)
             ));
@@ -733,7 +733,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
      */
     private function requireNoLock(StatementDefinition $definition): void {
         if($definition->getLock()!==null)
-            throw new QueryException('Row lock is not supported for this statement type.',100515,array(
+            throw new QueryException('Row lock is not supported for this statement type.',0,array(
                 'type'=>$definition->getType()
             ));
     }
@@ -750,7 +750,7 @@ final class MysqlCompiler implements SqlCompilerInterface {
     private function requireWhere(StatementDefinition $definition,string $message): void {
         $where=$definition->getWhere();
         if($where===null||$this->isWhereEmpty($where))
-            throw new QueryException($message,100503);
+            throw new QueryException($message);
     }
 
     /**

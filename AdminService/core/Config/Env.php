@@ -114,10 +114,10 @@ final class Env {
         if(!is_file($path))
             return new self('',$path);
         if(!is_readable($path))
-            throw new ConfigException('env 文件不可读: '.$path,100922);
+            throw new ConfigException('env 文件不可读: '.$path);
         $content=@file_get_contents($path);
         if($content===false)
-            throw new ConfigException('env 文件读取失败: '.$path,100922);
+            throw new ConfigException('env 文件读取失败: '.$path);
         return new self($content,$path);
     }
 
@@ -235,10 +235,10 @@ final class Env {
         $where=($this->path!==''?$this->path.' ':'').'第 '.$no.' 行';
         $pos=strpos($line,'=');
         if($pos===false)
-            throw new ConfigException('env 解析失败: '.$where.'缺少 "=", 应为 KEY=VALUE',100920);
+            throw new ConfigException('env 解析失败: '.$where.'缺少 "=", 应为 KEY=VALUE');
         $key=trim(substr($line,0,$pos));
         if($key==='')
-            throw new ConfigException('env 解析失败: '.$where.'是空键',100921);
+            throw new ConfigException('env 解析失败: '.$where.'是空键');
         $this->values[$key]=$this->parseValue(substr($line,$pos+1),$key,$where);
     }
 
@@ -258,10 +258,10 @@ final class Env {
             $quote=$raw[0];
             $end=$this->closingQuote($raw,$quote);
             if($end<0)
-                throw new ConfigException('env 解析失败: '.$where.'引号未闭合: '.$key,100922);
+                throw new ConfigException('env 解析失败: '.$where.'引号未闭合: '.$key);
             $rest=trim(substr($raw,$end+1));
             if($rest!==''&&!str_starts_with($rest,'#'))
-                throw new ConfigException('env 解析失败: '.$where.'引号闭合后仍有多余内容: '.$key,100923);
+                throw new ConfigException('env 解析失败: '.$where.'引号闭合后仍有多余内容: '.$key);
             $inner=substr($raw,1,$end-1);
             return $quote==='"'?$this->unescape($inner):$inner;
         }

@@ -80,7 +80,7 @@ final class QueryMiddlewareHandler implements QueryMiddlewareHandlerInterface {
      */
     public function execute(QueryContextInterface $context): ResultInterface {
         if($this->executor===null||$this->statement===null)
-            throw new ExecutionException('Query middleware handler is not configured.',100701);
+            throw new ExecutionException('Query middleware handler is not configured.');
         $next=new TerminalQueryHandler($this->dispatcher,$this->executor,$this->statement);
         // 倒序包裹, 使第一个中间件最先执行
         for($i=count($this->middlewares)-1;$i>=0;$i--)

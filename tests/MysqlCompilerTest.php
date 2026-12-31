@@ -219,9 +219,13 @@ class MysqlCompilerTest extends TestCase {
             ->join('full','orders o',[
                 ['u.id','=','orders.user_id'],
             ]);
-        $this->expectException(CompilerException::class);
-        $this->expectExceptionCode(100518);
-        $this->compile($query);
+        try {
+            $this->compile($query);
+            $this->fail('MySQL FULL JOIN 应在编译期抛出异常');
+        } catch(CompilerException $e) {
+            $this->assertSame('MySQL does not support FULL JOIN.',$e->getMessage());
+            $this->assertSame('orders',$e->getData()['table']??null);
+        }
     }
 
     /**
@@ -336,9 +340,13 @@ class MysqlCompilerTest extends TestCase {
      * @return void
      */
     public function testInsertMalformedRowsThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100504);
-        $this->compile(Query::insert()->rows(['foo'])->from('users'));
+        try {
+            $this->compile(Query::insert()->rows(['foo'])->from('users'));
+            $this->fail('非数组插入行应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Insert rows must be arrays.',$e->getMessage());
+            $this->assertSame('foo',$e->getData()['row']??null);
+        }
     }
 
     /**
@@ -346,9 +354,13 @@ class MysqlCompilerTest extends TestCase {
      * @return void
      */
     public function testLockOnWriteThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100515);
-        $this->compile(Query::update(['name'=>'b'])->from('users')->where('id',1)->lock());
+        try {
+            $this->compile(Query::update(['name'=>'b'])->from('users')->where('id',1)->lock());
+            $this->fail('写语句带行锁应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('Row lock is not supported for this statement type.',$e->getMessage());
+            $this->assertArrayHasKey('type',$e->getData());
+        }
     }
 
     /**
@@ -356,9 +368,12 @@ class MysqlCompilerTest extends TestCase {
      * @return void
      */
     public function testCountDistinctWithoutColumnsThrows(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100504);
-        $this->compile(Query::count()->from('users')->distinct());
+        try {
+            $this->compile(Query::count()->from('users')->distinct());
+            $this->fail('去重统计无列应抛出异常');
+        } catch(QueryException $e) {
+            $this->assertSame('COUNT(DISTINCT) requires at least one column.',$e->getMessage());
+        }
     }
 
     /**
@@ -366,9 +381,14 @@ class MysqlCompilerTest extends TestCase {
      * @return void
      */
     public function testInvalidIdentifierRejectedAtCompile(): void {
-        $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100517);
-        $this->compile(Query::select()->from('users')->order(Field::column('bad name')));
+        try {
+            $this->compile(Query::select()->from('users')->order(Field::column('bad name')));
+            $this->fail('非法标识符应在编译期被拒绝');
+        } catch(QueryException $e) {
+            $this->assertSame('Invalid identifier name.',$e->getMessage());
+            $this->assertSame('column',$e->getData()['kind']??null);
+            $this->assertSame('bad name',$e->getData()['name']??null);
+        }
     }
 
     /**
@@ -534,9 +554,13 @@ class MysqlCompilerTest extends TestCase {
         $context=new CompilerContext(new FakeDialect(),CompileModeSet::with(CompileMode::INLINE_PARAM));
         $builder=new QueryStatementBuilder();
         $compiler=new MysqlCompiler();
-        $this->expectException(CompilerException::class);
-        $this->expectExceptionCode(100508);
-        $compiler->compile($builder->build(Query::select()->from('users')->where('id',1)),$context);
+        try {
+            $compiler->compile($builder->build(Query::select()->from('users')->where('id',1)),$context);
+            $this->fail('方言不支持内联参数时应抛出异常');
+        } catch(CompilerException $e) {
+            $this->assertSame('Dialect does not support inline param.',$e->getMessage());
+            $this->assertSame('fake',$e->getData()['dialect']??null);
+        }
     }
 
     /**

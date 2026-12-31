@@ -123,7 +123,7 @@ final class MysqlDialect implements DialectInterface, InlineQuotingInterface {
             return (string)$value;
         if(is_string($value))
             return "'".str_replace(array('\\',"'"),array('\\\\',"\\'"),$value)."'";
-        throw new CompilerException('Unsupported value type for quoting.',100508,array(
+        throw new CompilerException('Unsupported value type for quoting.',0,array(
             'type'=>get_debug_type($value)
         ));
     }

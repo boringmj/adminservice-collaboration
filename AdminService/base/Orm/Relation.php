@@ -110,7 +110,7 @@ abstract class Relation extends ModelQueryBuilder {
         if($this->query->getLimit()!==null||$this->query->getOffset()!==null)
             throw new OrmException(
                 'Cannot eager load relation "'.$name.'": limit/offset on relation cannot be expressed in batch preloading.',
-                100741,
+                0,
                 array('relation'=>$name,'model'=>$this->modelClass)
             );
         $builder=new ModelQueryBuilder($this->db,$this->modelClass);
@@ -178,10 +178,13 @@ abstract class Relation extends ModelQueryBuilder {
      * @throws OrmException 写入失败
      */
     protected function saveRelated(Model $model): void {
-        if(!$model->save())
-            throw new OrmException('Related record create failed.',100733,array(
-                'model'=>$this->modelClass
-            ));
+        if(!$model->save()) {
+            $result=$model->getLastSaveResult();
+            $data=array('model'=>$this->modelClass);
+            if($result!==null)
+                $data['error']=$result->getError();
+            throw new OrmException('Related record create failed.',0,$data,$result?->getErrorException());
+        }
     }
 
     /**

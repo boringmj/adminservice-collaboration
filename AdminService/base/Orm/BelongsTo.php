@@ -43,7 +43,7 @@ class BelongsTo extends Relation {
      * @throws OrmException 始终抛出
      */
     public function create(array $data): Model {
-        throw new OrmException('Cannot create via belongsTo relation: foreign key lives on the child.',100722);
+        throw new OrmException('Cannot create via belongsTo relation: foreign key lives on the child.');
     }
 
     /**
@@ -58,7 +58,7 @@ class BelongsTo extends Relation {
     public function getResults(): ?Model {
         $foreign=$this->parent->getAttribute($this->foreignKey);
         if($foreign===null)
-            throw new OrmException('Cannot query belongsTo relation: foreign key is null.',100720,array(
+            throw new OrmException('Cannot query belongsTo relation: foreign key is null.',0,array(
                 'foreign_key'=>$this->foreignKey,
                 'model'=>$this->parent::class
             ));

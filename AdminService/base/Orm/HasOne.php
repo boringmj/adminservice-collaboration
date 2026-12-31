@@ -21,7 +21,7 @@ class HasOne extends Relation {
     protected function applyConstraint(): void {
         $parentKey=$this->parent->getAttribute($this->ownerKey);
         if($parentKey===null)
-            throw new OrmException('Cannot query relation: parent is not persisted.',100721);
+            throw new OrmException('Cannot query relation: parent is not persisted.');
         $this->constrainKey($this->foreignKey,$parentKey);
     }
 
@@ -39,7 +39,7 @@ class HasOne extends Relation {
     public function create(array $data): Model {
         $parentKey=$this->parent->getAttribute($this->ownerKey);
         if($parentKey===null)
-            throw new OrmException('Cannot create related record: parent is not persisted.',100721);
+            throw new OrmException('Cannot create related record: parent is not persisted.');
         $model=new ($this->modelClass)();
         $model->fill($data);
         $model->setAttribute($this->foreignKey,$parentKey);

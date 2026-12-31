@@ -2,11 +2,13 @@
 
 namespace Tests;
 
+use PDOException;
 use PHPUnit\Framework\TestCase;
 
 use base\Database\Connection\ConnectionConfig;
 use base\Database\Db;
 use base\Database\Exception\ConfigException;
+use base\Database\Exception\ConnectionException;
 use base\Database\Sql\Compiler\MysqlCompiler;
 use base\Database\Sql\Dialect\MysqlDialect;
 use Tests\Fixtures\FakeDialect;
@@ -90,7 +92,7 @@ class DbConfigTest extends TestCase {
             ),
         ));
         $this->expectException(ConfigException::class);
-        $this->expectExceptionCode(100801);
+        $this->expectExceptionMessage('Database connection "log" is not configured.');
         Db::fromConfig('log');
     }
 
@@ -133,7 +135,7 @@ class DbConfigTest extends TestCase {
     public function testInvalidDialectClassThrows(): void {
         $config=new ConnectionConfig(dialectClass: \stdClass::class);
         $this->expectException(ConfigException::class);
-        $this->expectExceptionCode(100803);
+        $this->expectExceptionMessage('Invalid dialect class.');
         $config->createDialect();
     }
 
@@ -154,7 +156,7 @@ class DbConfigTest extends TestCase {
     public function testInvalidCompilerClassThrows(): void {
         set_config(array('database'=>array('connections'=>array('default'=>array('type'=>'mysql')))));
         $this->expectException(ConfigException::class);
-        $this->expectExceptionCode(100803);
+        $this->expectExceptionMessage('Invalid compiler class.');
         Db::fromConfig('default',array('compiler'=>\stdClass::class));
     }
 
@@ -165,7 +167,7 @@ class DbConfigTest extends TestCase {
     public function testMissingCompilerClassThrowsConfigException(): void {
         set_config(array('database'=>array('connections'=>array('default'=>array('type'=>'mysql')))));
         $this->expectException(ConfigException::class);
-        $this->expectExceptionCode(100803);
+        $this->expectExceptionMessage('Invalid compiler class.');
         Db::fromConfig('default',array('compiler'=>'Tests\\Fixtures\\MissingCompiler'));
     }
 
@@ -176,7 +178,7 @@ class DbConfigTest extends TestCase {
     public function testMissingDialectClassThrowsConfigException(): void {
         $config=new ConnectionConfig(dialectClass:'Tests\\Fixtures\\MissingDialect');
         $this->expectException(ConfigException::class);
-        $this->expectExceptionCode(100803);
+        $this->expectExceptionMessage('Invalid dialect class.');
         $config->createDialect();
     }
 
@@ -222,7 +224,7 @@ class DbConfigTest extends TestCase {
             ),
         ));
         $this->expectException(ConfigException::class);
-        $this->expectExceptionCode(100804);
+        $this->expectExceptionMessage('Invalid middleware.');
         Db::fromConfig('default');
     }
 
@@ -237,7 +239,9 @@ class DbConfigTest extends TestCase {
                 Db::fromConfig('default',array('port'=>$port));
                 $this->fail('端口 '.var_export($port,true).' 应抛出异常');
             } catch(ConfigException $e) {
-                $this->assertSame(100806,$e->getCode());
+                $this->assertStringContainsString('option "port"',$e->getMessage());
+                $this->assertSame('default',$e->getData()['connection']??null);
+                $this->assertSame('port',$e->getData()['key']??null);
             }
         }
         foreach(array(-1,'abc') as $max_idle) {
@@ -245,14 +249,38 @@ class DbConfigTest extends TestCase {
                 Db::fromConfig('default',array('pool'=>array('max_idle'=>$max_idle)));
                 $this->fail('max_idle '.var_export($max_idle,true).' 应抛出异常');
             } catch(ConfigException $e) {
-                $this->assertSame(100806,$e->getCode());
+                $this->assertStringContainsString('option "pool.max_idle"',$e->getMessage());
+                $this->assertSame('default',$e->getData()['connection']??null);
+                $this->assertSame('pool.max_idle',$e->getData()['key']??null);
             }
         }
         try {
             Db::fromConfig('default',array('pool'=>'nope'));
             $this->fail('pool 非数组应抛出异常');
         } catch(ConfigException $e) {
-            $this->assertSame(100806,$e->getCode());
+            $this->assertSame('Database connection "default" option "pool" must be an array.',$e->getMessage());
+            $this->assertSame('default',$e->getData()['connection']??null);
+            $this->assertSame('pool',$e->getData()['key']??null);
+        }
+    }
+
+    /**
+     * 测试创建 PDO 失败时包装异常保留原始异常与 DSN/错误文本
+     * @return void
+     */
+    public function testCreatePdoFailurePreservesPreviousException(): void {
+        $config=new ConnectionConfig(dbname:'demo',dialectClass:FakeDialect::class);
+        try {
+            $config->createPdo();
+            $this->fail('不支持的 DSN 应抛出 ConnectionException');
+        } catch(ConnectionException $e) {
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(PDOException::class,$previous);
+            $this->assertSame('Database connection failed.',$e->getMessage());
+            $this->assertSame('fake:demo',$e->getData()['dsn']??null);
+            $this->assertNotEmpty($e->getData()['error']??null);
+            if($previous instanceof PDOException)
+                $this->assertSame($previous->getMessage(),$e->getData()['error']??null);
         }
     }
 

@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use PDOException;
 use PHPUnit\Framework\TestCase;
 
 use base\Database\Connection\PdoConnectionManager;
@@ -68,7 +69,8 @@ class DbalHighLowFixTest extends TestCase {
             $this->compile($query);
             $this->fail('Expected QueryException for '.$clause);
         } catch(QueryException $e) {
-            $this->assertSame(100519,$e->getCode(),$clause);
+            $this->assertSame('Unsupported clause for this statement type.',$e->getMessage(),$clause);
+            $this->assertStringContainsString(strtoupper($clause),$e->getData()['clause']??'',$clause);
         }
     }
 
@@ -195,6 +197,27 @@ class DbalHighLowFixTest extends TestCase {
         $builder=new QueryBuilder($this->createDb($pdo),'users');
         $builder->insert(['name'=>'a']);
         $this->assertSame('INSERT INTO `users` (`name`) VALUES (?)',$builder->getSql());
+    }
+
+    /**
+     * 测试查询执行失败时 QueryException 保留原始 PDOException 与错误文本
+     * @return void
+     */
+    public function testQueryBuilderFailurePreservesPdoException(): void {
+        $pdo=new FakePdo();
+        $pdo->error='syntax error';
+        $builder=new QueryBuilder($this->createDb($pdo),'users');
+        try {
+            $builder->get();
+            $this->fail('执行失败应抛出 QueryException');
+        } catch(QueryException $e) {
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(PDOException::class,$previous);
+            if($previous instanceof PDOException)
+                $this->assertSame('syntax error',$previous->getMessage());
+            $this->assertSame('syntax error',$e->getMessage());
+            $this->assertSame('syntax error',$e->getData()['error']??null);
+        }
     }
 
 }

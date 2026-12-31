@@ -169,7 +169,7 @@ class DbalCoordinatorTest extends TestCase {
         $context=new QueryContext(null,QueryType::READ,'SHOW TABLES');
         $coordinator=new QueryCoordinator($context,$manager,new MysqlCompiler());
         $this->expectException(QueryException::class);
-        $this->expectExceptionCode(100701);
+        $this->expectExceptionMessage('Query context does not carry a query object.');
         $coordinator->query(new QueryStatementBuilder());
     }
 

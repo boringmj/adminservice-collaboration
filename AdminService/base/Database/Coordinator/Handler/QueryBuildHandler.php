@@ -36,7 +36,7 @@ final class QueryBuildHandler implements QueryBuildHandlerInterface {
     ): CompiledStatementInterface {
         $query=$context->getQuery();
         if($query===null)
-            throw new QueryException('Query context does not carry a query object.',100701);
+            throw new QueryException('Query context does not carry a query object.');
         $definition=$builder->build($query);
         return $compiler->compile($definition,$connection->getCompilerContext());
     }

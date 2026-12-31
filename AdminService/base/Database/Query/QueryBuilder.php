@@ -387,7 +387,7 @@ class QueryBuilder {
      */
     public function paginate(int $perPage=15,int $page=1): array {
         if($perPage<1)
-            throw new QueryException('Invalid per page.',100712,array('per_page'=>$perPage));
+            throw new QueryException('Invalid per page.',0,array('per_page'=>$perPage));
         $countQuery=clone $this->query;
         $countQuery->type(StatementType::COUNT);
         $countRows=$this->run($countQuery)->getResults()->toArray();
@@ -481,7 +481,12 @@ class QueryBuilder {
         $result=$this->db->query($query);
         $this->lastResult=$result;
         if(!$result->isSuccess())
-            throw new QueryException($result->getError(),100712);
+            throw new QueryException(
+                $result->getError(),
+                0,
+                array('error'=>$result->getError()),
+                $result->getErrorException()
+            );
         return $result;
     }
 

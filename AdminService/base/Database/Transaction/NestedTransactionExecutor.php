@@ -59,9 +59,9 @@ final class NestedTransactionExecutor implements NestedTransactionExecutorInterf
         try {
             $this->connection->beginTransaction();
         } catch(PDOException $e) {
-            throw new TransactionException('Transaction start failed.',100601,array(
+            throw new TransactionException('Transaction start failed.',0,array(
                 'error'=>$e->getMessage()
-            ));
+            ),$e);
         }
         $this->state->levelIncrease();
     }
@@ -85,9 +85,9 @@ final class NestedTransactionExecutor implements NestedTransactionExecutorInterf
         try {
             $this->connection->commit();
         } catch(PDOException $e) {
-            throw new TransactionException('Transaction commit failed.',100602,array(
+            throw new TransactionException('Transaction commit failed.',0,array(
                 'error'=>$e->getMessage()
-            ));
+            ),$e);
         }
         $this->state->changeToInactive();
     }
@@ -111,9 +111,9 @@ final class NestedTransactionExecutor implements NestedTransactionExecutorInterf
         try {
             $this->connection->rollBack();
         } catch(PDOException $e) {
-            throw new TransactionException('Transaction rollback failed.',100603,array(
+            throw new TransactionException('Transaction rollback failed.',0,array(
                 'error'=>$e->getMessage()
-            ));
+            ),$e);
         }
         $this->state->changeToInactive();
     }
@@ -151,7 +151,7 @@ final class NestedTransactionExecutor implements NestedTransactionExecutorInterf
      */
     private function checkActive(): void {
         if(!$this->state->isActive())
-            throw new TransactionException('Transaction has not been started.',100604);
+            throw new TransactionException('Transaction has not been started.');
     }
 
     /**
@@ -175,7 +175,7 @@ final class NestedTransactionExecutor implements NestedTransactionExecutorInterf
      */
     private function sanitizeSavepoint(string $name): string {
         if(!preg_match('/^[A-Za-z0-9_]+$/',$name))
-            throw new TransactionException('Invalid savepoint name.',100605,array(
+            throw new TransactionException('Invalid savepoint name.',0,array(
                 'name'=>$name
             ));
         return $name;
@@ -193,10 +193,10 @@ final class NestedTransactionExecutor implements NestedTransactionExecutorInterf
         try {
             $this->connection->exec($sql);
         } catch(PDOException $e) {
-            throw new TransactionException('Transaction operation failed.',100606,array(
+            throw new TransactionException('Transaction operation failed.',0,array(
                 'sql'=>$sql,
                 'error'=>$e->getMessage()
-            ));
+            ),$e);
         }
     }
 

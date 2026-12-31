@@ -145,7 +145,8 @@ class OrmMediumFixTest extends TestCase {
             $user->roles()->paginate(0);
             $this->fail('perPage 小于 1 应抛 QueryException');
         } catch(QueryException $e) {
-            $this->assertSame(100701,$e->getCode());
+            $this->assertSame('Invalid per page.',$e->getMessage());
+            $this->assertSame(0,$e->getData()['per_page']??null);
         }
         $this->assertCount(0,$this->pdo->executed);
     }

@@ -13,11 +13,6 @@ use function json_last_error_msg;
 class JsonInput extends AbstractInputProcessor {
 
     /**
-     * 错误码: JSON 请求体解析失败
-     */
-    private const ERROR_INVALID_JSON=100401;
-
-    /**
      * 处理input数据
      *
      * - 空请求体与合法但非数组的 JSON 返回空数组
@@ -36,7 +31,7 @@ class JsonInput extends AbstractInputProcessor {
             return $decoded;
         $error=json_last_error();
         if($error!==JSON_ERROR_NONE)
-            throw new InvalidInputException('JSON input parse failed: '.json_last_error_msg(),self::ERROR_INVALID_JSON,array(
+            throw new InvalidInputException('JSON input parse failed: '.json_last_error_msg(),0,array(
                 'json_error'=>$error
             ));
         return array();

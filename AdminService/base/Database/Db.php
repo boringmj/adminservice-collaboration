@@ -336,7 +336,7 @@ final class Db {
     public static function fromConfig(string $name='default',array $config=array()): static {
         $base=self::$config===null?array():self::$config->connection($name);
         if(empty($base)&&empty($config))
-            throw new ConfigException('Database connection "'.$name.'" is not configured.',100801,array(
+            throw new ConfigException('Database connection "'.$name.'" is not configured.',0,array(
                 'name'=>$name
             ));
         $merged=array_merge($base,$config);
@@ -359,7 +359,7 @@ final class Db {
         $compilerClass=$merged['compiler']??MysqlCompiler::class;
         // 类名不存在或未实现编译器接口在实例化前判定
         if(!is_string($compilerClass)||!is_a($compilerClass,SqlCompilerInterface::class,true))
-            throw new ConfigException('Invalid compiler class.',100803,array(
+            throw new ConfigException('Invalid compiler class.',0,array(
                 'class'=>$compilerClass
             ));
         $compiler=new $compilerClass();
@@ -407,13 +407,13 @@ final class Db {
         foreach($middlewares as $middleware) {
             if(is_string($middleware)) {
                 if(self::$config===null)
-                    throw new ConfigException('Middleware "'.$middleware.'" requires a database config provider.',100805,array(
+                    throw new ConfigException('Middleware "'.$middleware.'" requires a database config provider.',0,array(
                         'middleware'=>$middleware
                     ));
                 $middleware=self::$config->resolveMiddleware($middleware);
             }
             if(!$middleware instanceof QueryMiddlewareInterface)
-                throw new ConfigException('Invalid middleware.',100804,array(
+                throw new ConfigException('Invalid middleware.',0,array(
                     'middleware'=>get_debug_type($middleware)
                 ));
             $resolved[]=$middleware;
@@ -433,7 +433,7 @@ final class Db {
     private static function buildConfig(array $config,string $name): ConnectionConfig {
         $pool=$config['pool']??array();
         if(!is_array($pool))
-            throw new ConfigException('Database connection "'.$name.'" option "pool" must be an array.',100806,array(
+            throw new ConfigException('Database connection "'.$name.'" option "pool" must be an array.',0,array(
                 'connection'=>$name,
                 'key'=>'pool',
                 'value'=>get_debug_type($pool)
@@ -492,7 +492,7 @@ final class Db {
         if($int===null||$int<$min||($max!==null&&$int>$max))
             throw new ConfigException(
                 'Database connection "'.$name.'" option "'.$label.'" must be an integer '.$range.'.',
-                100806,
+                0,
                 array(
                     'connection'=>$name,
                     'key'=>$label,
@@ -748,7 +748,7 @@ final class Db {
                         throw new TransactionException(
                             'Transaction callback left '.($context->getLevel()-$entry_level-1).
                             ' unclosed transaction layer(s); the scope has been rolled back.',
-                            100607,
+                            0,
                             array('entry_level'=>$entry_level,'current_level'=>$context->getLevel())
                         );
                     // 直接返回失败 Result 视为事务失败, 避免部分写入被提交
@@ -806,7 +806,7 @@ final class Db {
     public function commit(): void {
         $session=$this->currentSession();
         if($session===null)
-            throw new TransactionException('Transaction has not been started.',100604);
+            throw new TransactionException('Transaction has not been started.');
         if($session!==null) {
             try {
                 $tx=$session->getTransactionExecutor();
@@ -835,7 +835,7 @@ final class Db {
     public function rollBack(): void {
         $session=$this->currentSession();
         if($session===null)
-            throw new TransactionException('Transaction has not been started.',100604);
+            throw new TransactionException('Transaction has not been started.');
         if($session!==null) {
             try {
                 $tx=$session->getTransactionExecutor();

@@ -46,9 +46,9 @@ final class QueryContext implements QueryContextInterface {
     public function __construct(?Query $query,?int $queryType=null,?string $rawSql=null) {
         if($query===null) {
             if($rawSql===null)
-                throw new QueryException('Query context requires a query object or raw SQL.',100701);
+                throw new QueryException('Query context requires a query object or raw SQL.');
             if($queryType===null)
-                throw new QueryException('Raw SQL query context requires an explicit query type.',100701,array(
+                throw new QueryException('Raw SQL query context requires an explicit query type.',0,array(
                     'sql'=>$rawSql
                 ));
         }

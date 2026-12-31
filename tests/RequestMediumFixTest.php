@@ -301,7 +301,6 @@ class RequestMediumFixTest extends TestCase {
         $this->assertInstanceOf(\base\UploadExceptionInterface::class,$exception,$message);
         $this->assertInstanceOf(Exception::class,$exception,$message);
         $this->assertSame($message,$exception->getMessage());
-        $this->assertSame(0,$exception->getCode());
         foreach($data_keys as $key)
             $this->assertArrayHasKey($key,$exception->getData());
     }

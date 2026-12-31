@@ -207,7 +207,7 @@ class RequestTest extends TestCase {
             $this->jsonRequest('{"name":');
             $this->fail('预期抛出异常');
         } catch(InvalidInputException $e) {
-            $this->assertSame(100401,$e->getCode());
+            $this->assertStringContainsString('JSON input parse failed',$e->getMessage());
             $this->assertStringContainsString('Syntax error',$e->getMessage());
             $this->assertArrayHasKey('json_error',$e->getData());
             $this->assertInstanceOf(HttpStatusExceptionInterface::class,$e);

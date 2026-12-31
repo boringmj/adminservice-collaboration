@@ -167,10 +167,10 @@ final class ConnectionConfig {
         try {
             return new PDO($dsn,$this->user,$this->password,$options);
         } catch(PDOException $e) {
-            throw new ConnectionException('Database connection failed.',100802,array(
+            throw new ConnectionException('Database connection failed.',0,array(
                 'dsn'=>$dsn,
                 'error'=>$e->getMessage()
-            ));
+            ),$e);
         }
     }
 
@@ -216,7 +216,7 @@ final class ConnectionConfig {
      */
     public function createDialect(): DialectInterface {
         if($this->dialectClass!==null&&!is_a($this->dialectClass,DialectInterface::class,true))
-            throw new ConfigException('Invalid dialect class.',100803,array(
+            throw new ConfigException('Invalid dialect class.',0,array(
                 'class'=>$this->dialectClass
             ));
         return $this->dialectClass!==null?new $this->dialectClass():new MysqlDialect();

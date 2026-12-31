@@ -53,6 +53,12 @@ final class Result implements ResultInterface {
     private ?string $lastInsertId;
 
     /**
+     * 执行失败时捕获的原始异常
+     * @var \Throwable|null
+     */
+    private ?\Throwable $errorException;
+
+    /**
      * 构造方法
      *
      * @access public
@@ -63,6 +69,7 @@ final class Result implements ResultInterface {
      * @param string $error 错误信息
      * @param int $affectedRows 受影响的行数
      * @param string|null $lastInsertId 最后插入的 ID
+     * @param \Throwable|null $errorException 执行失败时捕获的原始异常
      */
     public function __construct(
         bool $success,
@@ -71,7 +78,8 @@ final class Result implements ResultInterface {
         ?AbstractCollection $results=null,
         string $error='',
         int $affectedRows=0,
-        ?string $lastInsertId=null
+        ?string $lastInsertId=null,
+        ?\Throwable $errorException=null
     ) {
         $this->success=$success;
         $this->sql=$sql;
@@ -80,6 +88,7 @@ final class Result implements ResultInterface {
         $this->error=$error;
         $this->affectedRows=$affectedRows;
         $this->lastInsertId=$lastInsertId;
+        $this->errorException=$errorException;
     }
 
     /**
@@ -130,6 +139,16 @@ final class Result implements ResultInterface {
      */
     public function getError(): string {
         return $this->error;
+    }
+
+    /**
+     * 获取执行失败时捕获的原始异常
+     *
+     * @access public
+     * @return \Throwable|null
+     */
+    public function getErrorException(): ?\Throwable {
+        return $this->errorException;
     }
 
     /**

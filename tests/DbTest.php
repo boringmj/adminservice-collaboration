@@ -353,7 +353,12 @@ class DbTest extends TestCase {
             });
             $this->fail('预期抛出异常');
         } catch(TransactionException $e) {
-            $this->assertSame(100607,$e->getCode());
+            $this->assertSame(
+                'Transaction callback left 1 unclosed transaction layer(s); the scope has been rolled back.',
+                $e->getMessage()
+            );
+            $this->assertSame(0,$e->getData()['entry_level']??null);
+            $this->assertSame(2,$e->getData()['current_level']??null);
         }
         $this->assertNull($db->getTransactionContext());
         $this->assertSame(array('begin','rollback'),$pdo->transactionCalls);
@@ -402,7 +407,7 @@ class DbTest extends TestCase {
                 $db->{$method}();
                 $this->fail($method.' 无活动事务应抛出受控异常');
             } catch(TransactionException $e) {
-                $this->assertSame(100604,$e->getCode(),$method);
+                $this->assertSame('Transaction has not been started.',$e->getMessage(),$method);
             }
         }
         $this->assertSame(array(),$pdo->transactionCalls);

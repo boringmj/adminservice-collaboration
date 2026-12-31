@@ -82,10 +82,10 @@ final class Loader {
         foreach($this->sourceFiles() as $file) {
             $name=basename($file,'.php');
             if(preg_match('/^[a-zA-Z0-9_]+$/',$name)!==1)
-                throw new ConfigException('配置文件 "'.$file.'" 的名字不符合规范: 只允许字母、数字、下划线',100910);
+                throw new ConfigException('配置文件 "'.$file.'" 的名字不符合规范: 只允许字母、数字、下划线');
             $value=include $file;
             if(!is_array($value))
-                throw new ConfigException('配置文件 "'.$file.'" 没有返回数组(实际 '.gettype($value).')',100911);
+                throw new ConfigException('配置文件 "'.$file.'" 没有返回数组(实际 '.gettype($value).')');
             $configs[$name]=$value;
             $this->loaded[]=$file;
         }
@@ -118,14 +118,14 @@ final class Loader {
             foreach($this->files as $file) {
                 $path=$this->dir.'/'.(str_ends_with($file,'.php')?$file:$file.'.php');
                 if(!is_file($path))
-                    throw new ConfigException('清单里的配置文件不存在: '.$path,100912);
+                    throw new ConfigException('清单里的配置文件不存在: '.$path);
                 $out[]=$path;
             }
             return $out;
         }
         $entries=scandir($this->dir);
         if($entries===false)
-            throw new ConfigException('无法扫描配置目录: '.$this->dir,100913);
+            throw new ConfigException('无法扫描配置目录: '.$this->dir);
         $found=array();
         foreach($entries as $entry) {
             // `.` 与 `..` 不以 .php 结尾, 自然被排除; 名字是否合规由 `load()` 统一判定(它会抛异常)

@@ -5,6 +5,7 @@ use base\ConfigInterface;
 
 use AdminService\Http\HttpException;
 use base\Error as BaseError;
+use base\Exception as BaseException;
 use base\Container as ContainerContract;
 use base\ExecutionFlow;
 use base\HttpStatusExceptionInterface;
@@ -375,34 +376,20 @@ final class Error extends BaseError {
      */
     private static function logDiscardedErrors(array $errors,?ContainerContract $container): void {
         foreach($errors as $error) {
-            $status=(int)($error['status']??500);
-            $expected=!empty($error['is_exception'])&&$status>=400&&$status<500;
-            $type=$expected?'HTTP '.$status:(self::$errorTypes[$error['type']??0]??'Unknown');
-            $message='[Request] {type}: {message} in {file} on line {line}';
-            $context=array(
-                'type'=>$type,
-                'message'=>(string)($error['message']??''),
-                'file'=>(string)($error['file']??''),
-                'line'=>(string)($error['line']??'')
-            );
-            // 与正常出口一致: 字段错误挂在占位符上
-            if(!empty($error['errors'])) {
-                $message.="\nErrors: {errors}";
-                $context['errors']=$error['errors'];
-            }
+            $log=self::buildErrorLog($error);
             if(self::$initialized&&$container!==null) {
                 try {
                     $logger=$container->get(LogInterface::class);
-                    if($expected)
-                        $logger->warning($message,$context);
+                    if($log['expected'])
+                        $logger->warning($log['message'],$log['context']);
                     else
-                        $logger->error($message,$context);
+                        $logger->error($log['message'],$log['context']);
                     continue;
                 } catch(\Throwable) {
                     // 写入失败回落 PHP 错误日志
                 }
             }
-            self::writeFallbackLog($message,$context);
+            self::writeFallbackLog($log['message'],$log['context']);
         }
     }
 
@@ -640,9 +627,10 @@ final class Error extends BaseError {
      * @access private
      * @param \Throwable $exception 异常
      * @param ContainerContract|null $container 当前容器(null = 按现有回落)
-     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null}
+     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null,exception_class:string,exception_chain:array<int,array{class:string,message:string,file:string,line:int,trace:array<mixed>,data:array<string,mixed>}>,data:array<string,mixed>}
      */
     private static function exceptionRecord(\Throwable $exception,?ContainerContract $container=null): array {
+        $chain=self::exceptionChain($exception);
         return array(
             'type'=>E_ERROR,
             'message'=>self::cleanErrorMessage($exception->getMessage()),
@@ -653,8 +641,35 @@ final class Error extends BaseError {
             'is_exception'=>true,
             'status'=>self::statusFor($exception,$container),
             'headers'=>$exception instanceof HttpException?$exception->headers():array(),
-            'errors'=>$exception instanceof HttpValidationExceptionInterface?$exception->errors():null
+            'errors'=>$exception instanceof HttpValidationExceptionInterface?$exception->errors():null,
+            'exception_class'=>get_class($exception),
+            'exception_chain'=>$chain,
+            'data'=>$chain[0]['data']??array()
         );
+    }
+
+    /**
+     * 展开异常及 previous 链
+     *
+     * @access private
+     * @param \Throwable $exception 当前异常
+     * @return array<int,array{class:string,message:string,file:string,line:int,trace:array<mixed>,data:array<string,mixed>}>
+     */
+    private static function exceptionChain(\Throwable $exception): array {
+        $chain=array();
+        $current=$exception;
+        while($current!==null) {
+            $chain[]=array(
+                'class'=>get_class($current),
+                'message'=>self::cleanErrorMessage($current->getMessage()),
+                'file'=>$current->getFile(),
+                'line'=>$current->getLine(),
+                'trace'=>$current->getTrace(),
+                'data'=>$current instanceof BaseException?$current->getData():array()
+            );
+            $current=$current->getPrevious();
+        }
+        return $chain;
     }
 
     /**
@@ -893,7 +908,7 @@ final class Error extends BaseError {
      *
      * @access private
      * @param array<int,array<string,mixed>> $errors 错误记录
-     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null}|null
+     * @return array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>|string,is_exception:bool,status?:int,headers?:array<string,string|array<string>>,errors?:array<string,list<string>>|null,exception_class?:string,exception_chain?:array<int,array{class:string,message:string,file:string,line:int,trace:array<mixed>,data:array<string,mixed>}>,data?:array<string,mixed>}|null
      */
     private static function singleExpectedHttpError(array $errors): ?array {
         if(count($errors)!==1)
@@ -930,7 +945,7 @@ final class Error extends BaseError {
      * - 日志先于正文写出; 正文保持简短, 不附加日志失败的提示
      *
      * @access private
-     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null} $error 错误记录
+     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>|string,is_exception:bool,status?:int,headers?:array<string,string|array<string>>,errors?:array<string,list<string>>|null,exception_class?:string,exception_chain?:array<int,array{class:string,message:string,file:string,line:int,trace:array<mixed>,data:array<string,mixed>}>,data?:array<string,mixed>} $error 错误记录
      * @param ContainerContract|null $container 当前请求容器
      * @return void
      */
@@ -995,7 +1010,7 @@ final class Error extends BaseError {
      * - 其余请求返回纯文本; JSON 编码失败时回落纯文本
      *
      * @access private
-     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>,is_exception:bool,status:int,headers:array<string,string|array<string>>,errors:array<string,list<string>>|null} $error 错误记录
+     * @param array{type:int,message:string,file:string,line:int,is_fatal:bool,stack_trace:array<mixed>|string,is_exception:bool,status?:int,headers?:array<string,string|array<string>>,errors?:array<string,list<string>>|null,exception_class?:string,exception_chain?:array<int,array{class:string,message:string,file:string,line:int,trace:array<mixed>,data:array<string,mixed>}>,data?:array<string,mixed>} $error 错误记录
      * @param ContainerContract|null $container 当前请求容器
      * @return array{status:int,content_type:string,body:string,headers:array<string,string|array<string>>}
      */
@@ -1137,37 +1152,16 @@ final class Error extends BaseError {
         try {
             $state=self::state();
             foreach(array_slice($state['errors'],$from) as $error) {
-                $status=(int)($error['status']??500);
-                // 4xx 预期异常按警告记录且不展开堆栈, 避免客户端输入被当成框架故障
-                $expected=!empty($error['is_exception'])&&$status>=400&&$status<500;
-                $errorType=$expected?'HTTP '.$status:(self::$errorTypes[$error['type']]??'Unknown');
-                $logMessage="[{$errorType}] {message} in {file} on line {line}";
-                // 字段错误挂在占位符上, 内置日志与回落日志都会展开
-                if(!empty($error['errors']))
-                    $logMessage.="\nErrors: {errors}";
-                if(!$expected&&!empty($error['stack_trace'])) {
-                    $stackTrace=is_array($error['stack_trace'])
-                        ? self::formatStackTraceForLog($error['stack_trace'])
-                        : $error['stack_trace'];
-                    $logMessage.="\nStack Trace:\n".$stackTrace;
-                }
-                $context=array(
-                    'message'=>$error['message'],
-                    'file'=>$error['file'],
-                    'line'=>$error['line']
-                );
-                // 校验异常把全部字段错误一并写入日志, 正文只保留首个错误
-                if(($error['errors']??null)!==null)
-                    $context['errors']=$error['errors'];
+                $log=self::buildErrorLog($error);
                 $container=$provided??self::responseContainer();
                 if(!self::$initialized||$container===null)
-                    self::writeFallbackLog($logMessage,$context);
+                    self::writeFallbackLog($log['message'],$log['context']);
                 else {
                     $logger=$container->get(LogInterface::class);
-                    if($expected)
-                        $logger->warning($logMessage,$context);
+                    if($log['expected'])
+                        $logger->warning($log['message'],$log['context']);
                     else
-                        $logger->error($logMessage,$context);
+                        $logger->error($log['message'],$log['context']);
                 }
                 $written++;
             }
@@ -1178,6 +1172,102 @@ final class Error extends BaseError {
         }
         self::state()['logged']=$from+$written;
         return null;
+    }
+
+    /**
+     * 构造单条错误日志的消息与上下文
+     *
+     * - 4xx 预期异常按警告记录且不展开堆栈; 5xx 与非预期异常记录完整异常链
+     *
+     * @access private
+     * @param array<string,mixed> $error 错误记录
+     * @return array{expected:bool,message:string,context:array{type:string,message:string,file:string,line:string,exception_class?:string,errors?:array<string,list<string>>,data?:array<string,mixed>}}
+     */
+    private static function buildErrorLog(array $error): array {
+        $status=(int)($error['status']??500);
+        $expected=!empty($error['is_exception'])&&$status>=400&&$status<500;
+        $errorType=$expected?'HTTP '.$status:(self::$errorTypes[$error['type']??0]??'Unknown');
+        $class=isset($error['exception_class'])&&is_string($error['exception_class'])?$error['exception_class']:'';
+        $logMessage='['.$errorType.'] '.($class!==''?$class.': ':'').'{message} in {file} on line {line}';
+        if(!empty($error['errors']))
+            $logMessage.="\nErrors: {errors}";
+        $data=isset($error['data'])&&is_array($error['data'])?$error['data']:array();
+        if($data!==array())
+            $logMessage.="\nData: {data}";
+        $context=array(
+            'type'=>$errorType,
+            'message'=>(string)($error['message']??''),
+            'file'=>(string)($error['file']??''),
+            'line'=>(string)($error['line']??'')
+        );
+        if($class!=='')
+            $context['exception_class']=$class;
+        // 校验异常把全部字段错误一并写入日志, 正文只保留首个错误
+        if(($error['errors']??null)!==null)
+            $context['errors']=$error['errors'];
+        if($data!==array())
+            $context['data']=$data;
+        if(!$expected) {
+            $stackTrace=self::formatTraceForLog($error['stack_trace']??null);
+            if($stackTrace!=='')
+                $logMessage.="\nStack Trace:\n".$stackTrace;
+            $previous=self::formatExceptionChainForLog($error);
+            if($previous!=='')
+                $logMessage.="\nPrevious Exceptions:\n".$previous;
+        }
+        return array(
+            'expected'=>$expected,
+            'message'=>$logMessage,
+            'context'=>$context
+        );
+    }
+
+    /**
+     * 格式化异常堆栈用于日志记录
+     *
+     * @access private
+     * @param array<mixed>|string|null $trace 堆栈数组或已格式化的字符串
+     * @return string
+     */
+    private static function formatTraceForLog(array|string|null $trace): string {
+        if(is_array($trace))
+            return $trace===array()?'':self::formatStackTraceForLog($trace);
+        return is_string($trace)?$trace:'';
+    }
+
+    /**
+     * 格式化 previous 异常链用于日志记录
+     *
+     * @access private
+     * @param array<string,mixed> $error 错误记录
+     * @return string
+     */
+    private static function formatExceptionChainForLog(array $error): string {
+        $chain=$error['exception_chain']??null;
+        if(!is_array($chain))
+            return '';
+        $lines=array();
+        $previousIndex=0;
+        foreach($chain as $index=>$item) {
+            if(!is_array($item)||$index===0)
+                continue;
+            $previousIndex++;
+            $class=(string)($item['class']??'');
+            $message=(string)($item['message']??'');
+            $file=(string)($item['file']??'');
+            $line=(int)($item['line']??0);
+            $entry='Previous #'.$previousIndex.': '.($class!==''?$class.': ':'').$message.' in '.$file.' on line '.$line;
+            $data=isset($item['data'])&&is_array($item['data'])?$item['data']:array();
+            if($data!==array()) {
+                $encoded=json_encode($data,JSON_UNESCAPED_UNICODE);
+                $entry.="\nData: ".($encoded===false?'':$encoded);
+            }
+            $trace=self::formatTraceForLog($item['trace']??null);
+            if($trace!=='')
+                $entry.="\nStack Trace:\n".$trace;
+            $lines[]=$entry;
+        }
+        return implode("\n",$lines);
     }
 
     /**
@@ -1221,7 +1311,7 @@ final class Error extends BaseError {
      */
     private static function writeOutletFailureLog(string $stage,\Throwable $failure): void {
         error_log(
-            '[AdminService] error outlet '.$stage.' failed: '.$failure->getMessage()
+            '[AdminService] error outlet '.$stage.' failed: '.get_class($failure).': '.$failure->getMessage()
             .' in '.$failure->getFile().' on line '.$failure->getLine()
         );
     }
@@ -1302,6 +1392,12 @@ final class Error extends BaseError {
             } elseif($debug_mode&&is_array($stack_trace)) {
                 $stack_trace=self::formatStackTrace($stack_trace);
             }
+            $exception_class='';
+            $previous_chain='';
+            if($debug_mode&&!empty($error['is_exception'])) {
+                $exception_class=(string)($error['exception_class']??'');
+                $previous_chain=self::formatPreviousChainHtml($error);
+            }
             // 添加到处理后的错误数组
             $processed_errors[$index]=[
                 'type_name'=>$type_name,
@@ -1310,7 +1406,9 @@ final class Error extends BaseError {
                 'message'=>$error['message']??'',
                 'file'=>$error['file']??'',
                 'line'=>$error['line']??'',
-                'stack_trace'=>$stack_trace
+                'stack_trace'=>$stack_trace,
+                'exception_class'=>$exception_class,
+                'previous_chain'=>$previous_chain
             ];
         }
         // 准备模板数据
@@ -1338,7 +1436,7 @@ final class Error extends BaseError {
             // 容器不可用(引导未完成/容器出错)时走内置最小错误页, 不依赖视图服务
             $view=$container?->get(View::class);
             if($view===null)
-                return self::renderMinimalErrors($processed_errors);
+                return self::renderMinimalErrors($processed_errors,null,$debug_mode);
             // 设置模板路径
             $template_path=self::config($container)?->get('app.error_template');
             if($template_path==null||!is_file($template_path))
@@ -1348,7 +1446,7 @@ final class Error extends BaseError {
             return $view->render();
         } catch(\Throwable $e) {
             // 如果模板渲染失败，回退到简单错误显示
-            return self::renderMinimalErrors($processed_errors,htmlspecialchars($e->getMessage()));
+            return self::renderMinimalErrors($processed_errors,htmlspecialchars($e->getMessage()),$debug_mode);
         }
     }
 
@@ -1356,18 +1454,65 @@ final class Error extends BaseError {
      * 内置最小错误页(不依赖容器与配置)
      *
      * @access private
-     * @param array<mixed> $processed_errors 处理后的错误列表
+     * @param array<int,array{type_name:string,error_type:string,badge_class:string,message:string,file:string,line:int|string,stack_trace:string,exception_class:string,previous_chain:string}> $processed_errors 处理后的错误列表
      * @param string|null $reason 回退原因(模板渲染失败时给出)
+     * @param bool $debug_mode 是否调试模式
      * @return string
      */
-    private static function renderMinimalErrors(array $processed_errors,?string $reason=null): string {
+    private static function renderMinimalErrors(array $processed_errors,?string $reason=null,bool $debug_mode=false): string {
         $html='<h1>发生错误</h1>';
         if($reason!==null)
             $html.='<p>'.$reason.'</p>';
         $html.='<ul>';
-        foreach($processed_errors as $error)
-            $html.='<li>'.htmlspecialchars((string)($error['message']??'')).'</li>';
+        foreach($processed_errors as $error) {
+            $html.='<li>';
+            if(!empty($error['exception_class']))
+                $html.='<strong>'.htmlspecialchars($error['exception_class']).':</strong> ';
+            $html.=htmlspecialchars($error['message']);
+            if($debug_mode) {
+                $html.='<br><strong>错误文件:</strong> '.htmlspecialchars($error['file']);
+                $html.=' <strong>错误行号:</strong> '.htmlspecialchars((string)$error['line']);
+                if($error['stack_trace']!=='')
+                    $html.='<div><strong>堆栈跟踪:</strong></div>'.$error['stack_trace'];
+            }
+            if($error['previous_chain']!=='')
+                $html.=$error['previous_chain'];
+            $html.='</li>';
+        }
         return $html.'</ul>';
+    }
+
+    /**
+     * 格式化 previous 异常链为HTML
+     *
+     * @access private
+     * @param array<string,mixed> $error 错误记录
+     * @return string
+     */
+    private static function formatPreviousChainHtml(array $error): string {
+        $chain=$error['exception_chain']??null;
+        if(!is_array($chain)||count($chain)<=1)
+            return '';
+        $html='<div class="previous-chain">';
+        $previousIndex=0;
+        foreach($chain as $index=>$item) {
+            if(!is_array($item)||$index===0)
+                continue;
+            $previousIndex++;
+            $class=(string)($item['class']??'');
+            $message=(string)($item['message']??'');
+            $file=(string)($item['file']??'');
+            $line=(int)($item['line']??0);
+            $html.='<div class="exception-previous" style="margin-top:12px;">';
+            $html.='<strong>来源异常 #'.$previousIndex.':</strong> '.htmlspecialchars($class).': '.htmlspecialchars($message).'<br>';
+            $html.='<strong>异常文件:</strong> '.htmlspecialchars($file).' <strong>错误行号:</strong> '.$line;
+            $trace=$item['trace']??null;
+            if(is_array($trace)&&$trace!==array())
+                $html.='<div class="stack-title">堆栈跟踪:</div>'.self::formatStackTrace($trace);
+            $html.='</div>';
+        }
+        $html.='</div>';
+        return $html;
     }
 
     /**
@@ -1475,9 +1620,18 @@ final class Error extends BaseError {
             <!-- 垂直排列 -->
             <div style="display:flex; flex-direction:column;margin-bottom:16px;">
                 <strong>发生错误</strong> {{error.message}}
+                {{if error.exception_class != ''}}
+                <strong>异常类</strong> {{error.exception_class}}
+                {{/if}}
                 {{if debug_mode}}
                 <strong>错误文件</strong> {{error.file}}
                 <strong>错误行号</strong> {{error.line}}
+                {{if error.stack_trace != ''}}
+                <div>{{!error.stack_trace}}</div>
+                {{/if}}
+                {{/if}}
+                {{if error.previous_chain != ''}}
+                <div>{{!error.previous_chain}}</div>
                 {{/if}}
             </div>
             {{/foreach}}

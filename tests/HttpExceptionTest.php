@@ -245,6 +245,114 @@ class HttpExceptionTest extends TestCase {
     }
 
     /**
+     * 测试: 4xx 日志展示异常类但不展开 previous 链与堆栈
+     *
+     * @return void
+     */
+    public function testClientExceptionLogShowsClassWithoutPreviousChain(): void {
+        $log=new class extends LogStub {
+
+            /**
+             * 记录调用
+             * @var array<int,array{0:string,1:string,2:array<string,mixed>}>
+             */
+            public array $calls=array();
+
+            /**
+             * 警告级别
+             * @param string $message 内容
+             * @param array<string,mixed> $vars 变量
+             * @return void
+             */
+            public function warning(string $message,array $vars=array()): void {
+                $this->calls[]=array('warning',$message,$vars);
+            }
+
+            /**
+             * 错误级别
+             * @param string $message 内容
+             * @param array<string,mixed> $vars 变量
+             * @return void
+             */
+            public function error(string $message,array $vars=array()): void {
+                $this->calls[]=array('error',$message,$vars);
+            }
+        };
+        $container=$this->container(array('app'=>array('debug'=>false)));
+        $container->instance(\base\LogInterface::class,$log);
+        Error::setInitialized(true);
+        $exception=new NotFoundException('missing',array(),0,array(),new RuntimeException('inner cause'));
+        $result=Error::renderRequestResponse($exception,$container);
+        $this->assertSame(404,$result['status']);
+        $this->assertCount(1,$log->calls);
+        $this->assertSame('warning',$log->calls[0][0]);
+        $this->assertStringContainsString(NotFoundException::class,$log->calls[0][1]);
+        $this->assertStringContainsString('HTTP 404',$log->calls[0][1]);
+        $this->assertStringNotContainsString('Stack Trace',$log->calls[0][1]);
+        $this->assertStringNotContainsString('Previous Exceptions',$log->calls[0][1]);
+        $this->assertStringNotContainsString('inner cause',$log->calls[0][1]);
+        $this->assertSame(NotFoundException::class,$log->calls[0][2]['exception_class']??null);
+        $this->assertSame('missing',$log->calls[0][2]['message']);
+    }
+
+    /**
+     * 测试: 5xx 日志展示异常类、data 与 previous 异常链
+     *
+     * @return void
+     */
+    public function testServerExceptionLogShowsPreviousChainAndData(): void {
+        $log=new class extends LogStub {
+
+            /**
+             * 记录调用
+             * @var array<int,array{0:string,1:string,2:array<string,mixed>}>
+             */
+            public array $calls=array();
+
+            /**
+             * 警告级别
+             * @param string $message 内容
+             * @param array<string,mixed> $vars 变量
+             * @return void
+             */
+            public function warning(string $message,array $vars=array()): void {
+                $this->calls[]=array('warning',$message,$vars);
+            }
+
+            /**
+             * 错误级别
+             * @param string $message 内容
+             * @param array<string,mixed> $vars 变量
+             * @return void
+             */
+            public function error(string $message,array $vars=array()): void {
+                $this->calls[]=array('error',$message,$vars);
+            }
+        };
+        $container=$this->container(array('app'=>array('debug'=>false)));
+        $container->instance(\base\LogInterface::class,$log);
+        Error::setInitialized(true);
+        $exception=new Exception('outer failure',0,array('context_key'=>'context_value'),new RuntimeException('inner cause'));
+        $result=Error::renderRequestResponse($exception,$container);
+        $this->assertSame(500,$result['status']);
+        $this->assertStringNotContainsString(Exception::class,$result['body']);
+        $this->assertStringNotContainsString('inner cause',$result['body']);
+        $this->assertCount(1,$log->calls);
+        $this->assertSame('error',$log->calls[0][0]);
+        $message=$log->calls[0][1];
+        $this->assertStringContainsString(Exception::class,$message);
+        $this->assertStringContainsString('{message}',$message);
+        $this->assertSame('outer failure',$log->calls[0][2]['message']);
+        $this->assertStringContainsString(RuntimeException::class,$message);
+        $this->assertStringContainsString('inner cause',$message);
+        $this->assertStringContainsString('Stack Trace',$message);
+        $this->assertStringContainsString('Previous Exceptions',$message);
+        $this->assertSame(Exception::class,$log->calls[0][2]['exception_class']??null);
+        $this->assertSame('context_value',$log->calls[0][2]['data']['context_key']??null);
+        $this->assertStringContainsString('Previous #1: '.RuntimeException::class.': inner cause',$message);
+    }
+
+    /**
      * 测试: 警告与 4xx 异常同时存在时仍走错误页
      *
      * @return void

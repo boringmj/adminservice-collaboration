@@ -21,6 +21,11 @@
             <div class="error-detail">
                 <strong>错误信息:</strong> {{error.message}}
             </div>
+            {{if error.exception_class != ''}}
+            <div class="error-detail">
+                <strong>异常类:</strong> {{error.exception_class}}
+            </div>
+            {{/if}}
             {{if debug_mode}}
             <div class="error-detail">
                 <strong>错误文件:</strong> {{error.file}}
@@ -38,6 +43,10 @@
                 <i class="toggle-icon">▼</i> 点击查看堆栈跟踪
             </div>
             <div id="stack-{{index}}" class="stack-trace" style="display:none">{{!error.stack_trace}}</div>
+            {{/if}}
+            {{if error.previous_chain != ''}}
+            <div class="stack-title">异常链:</div>
+            <div class="previous-chain">{{!error.previous_chain}}</div>
             {{/if}}
         </div>
         {{/foreach}}

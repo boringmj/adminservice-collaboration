@@ -601,6 +601,177 @@ class ErrorTest extends TestCase {
     }
 
     /**
+     * 测试调试模式错误页展示异常类与 previous 异常链
+     *
+     * @return void
+     */
+    public function testDebugErrorPageShowsExceptionClassAndPreviousChain(): void {
+        $configs=Config::all();
+        $configs['app']['debug']=true;
+        set_config($configs);
+        $container=new Container();
+        $container->alias(\base\View::class,\AdminService\View::class);
+        $container->instance(LogInterface::class,new LogStub());
+        Error::setContainer($container);
+        Error::setInitialized(true);
+        Error::reset();
+        try {
+            $exception=new Exception('outer failure',0,array('detail'=>'value'),new \RuntimeException('inner cause'));
+            $result=Error::renderRequestResponse($exception,$container);
+        } finally {
+            Error::reset();
+            Error::setInitialized(false);
+            load_test_config();
+        }
+        $this->assertSame(500,$result['status']);
+        $this->assertStringContainsString(Exception::class,$result['body']);
+        $this->assertStringContainsString('outer failure',$result['body']);
+        $this->assertStringContainsString(\RuntimeException::class,$result['body']);
+        $this->assertStringContainsString('inner cause',$result['body']);
+        $this->assertStringContainsString('来源异常 #1',$result['body']);
+        $this->assertStringContainsString('堆栈跟踪',$result['body']);
+    }
+
+    /**
+     * 测试错误模板缺失时调试模式仍用内置模板展示异常链
+     *
+     * @return void
+     */
+    public function testDebugErrorPageFallsBackToDefaultTemplateWithChain(): void {
+        $configs=Config::all();
+        $configs['app']['debug']=true;
+        $configs['app']['error_template']='/nonexistent-error-template';
+        set_config($configs);
+        $container=new Container();
+        $container->alias(\base\View::class,\AdminService\View::class);
+        $container->instance(LogInterface::class,new LogStub());
+        Error::setContainer($container);
+        Error::setInitialized(true);
+        Error::reset();
+        try {
+            $exception=new Exception('default outer',0,array(),new \RuntimeException('default inner'));
+            $result=Error::renderRequestResponse($exception,$container);
+        } finally {
+            Error::reset();
+            Error::setInitialized(false);
+            load_test_config();
+        }
+        $this->assertSame(500,$result['status']);
+        $this->assertStringContainsString(Exception::class,$result['body']);
+        $this->assertStringContainsString('default outer',$result['body']);
+        $this->assertStringContainsString(\RuntimeException::class,$result['body']);
+        $this->assertStringContainsString('default inner',$result['body']);
+    }
+
+    /**
+     * 测试无容器时调试最小错误页展示异常类、previous 链与当前堆栈
+     *
+     * @return void
+     */
+    public function testMinimalDebugErrorPageShowsClassChainAndStack(): void {
+        $configs=Config::all();
+        $configs['app']['debug']=true;
+        set_config($configs);
+        $log=tempnam(sys_get_temp_dir(),'error_minimal_');
+        $old_log=ini_set('error_log',$log);
+        Error::reset();
+        Error::setContainer(null);
+        Error::setInitialized(false);
+        try {
+            $exception=new Exception('minimal outer',0,array(),new \RuntimeException('minimal inner'));
+            $result=Error::renderRequestResponse($exception,null);
+        } finally {
+            Error::reset();
+            Error::setContainer(null);
+            if($old_log!==false)
+                ini_set('error_log',$old_log);
+            if(is_file($log))
+                unlink($log);
+            load_test_config();
+        }
+        $this->assertSame(500,$result['status']);
+        $this->assertStringContainsString(Exception::class,$result['body']);
+        $this->assertStringContainsString('minimal outer',$result['body']);
+        $this->assertStringContainsString(\RuntimeException::class,$result['body']);
+        $this->assertStringContainsString('minimal inner',$result['body']);
+        $this->assertStringContainsString('错误文件',$result['body']);
+        $this->assertStringContainsString('错误行号',$result['body']);
+        $this->assertStringContainsString('堆栈跟踪',$result['body']);
+        $this->assertStringContainsString('来源异常 #1',$result['body']);
+    }
+
+    /**
+     * 测试非调试错误页隐藏异常类与 previous 异常链
+     *
+     * @return void
+     */
+    public function testProductionErrorPageHidesExceptionClassAndPreviousChain(): void {
+        $container=new Container();
+        $container->alias(\base\View::class,\AdminService\View::class);
+        $container->instance(LogInterface::class,new LogStub());
+        Error::setInitialized(true);
+        try {
+            $exception=new Exception('production-safe message',0,array(),new \RuntimeException('secret-inner-cause'));
+            $result=Error::renderRequestResponse($exception,$container);
+        } finally {
+            Error::reset();
+            Error::setInitialized(false);
+        }
+        $this->assertSame(500,$result['status']);
+        $this->assertStringContainsString('production-safe message',$result['body']);
+        $this->assertStringNotContainsString(Exception::class,$result['body']);
+        $this->assertStringNotContainsString('secret-inner-cause',$result['body']);
+        $this->assertStringNotContainsString('来源异常',$result['body']);
+    }
+
+    /**
+     * 测试回落日志包含异常类、data 与 previous 异常链
+     *
+     * @return void
+     */
+    public function testFallbackLogContainsExceptionClassAndPreviousChain(): void {
+        $log=tempnam(sys_get_temp_dir(),'error_chain_');
+        $old_log=ini_set('error_log',$log);
+        Error::reset();
+        Error::setContainer(null);
+        Error::setInitialized(false);
+        try {
+            $exception=new Exception('outer fallback',0,array('context_key'=>'context_value'),new \RuntimeException('inner fallback'));
+            $result=Error::renderRequestResponse($exception,null);
+            $logged=(string)file_get_contents($log);
+            $errors=Error::getErrors();
+        } finally {
+            Error::reset();
+            if($old_log!==false)
+                ini_set('error_log',$old_log);
+            if(is_file($log))
+                unlink($log);
+        }
+        $this->assertSame(500,$result['status']);
+        $this->assertCollectedExceptionChain($errors);
+        $this->assertStringContainsString(Exception::class,$logged);
+        $this->assertStringContainsString('outer fallback',$logged);
+        $this->assertStringContainsString(\RuntimeException::class,$logged);
+        $this->assertStringContainsString('inner fallback',$logged);
+        $this->assertStringContainsString('Previous Exceptions',$logged);
+        $this->assertStringContainsString('context_value',$logged);
+    }
+
+    /**
+     * 断言收集的异常记录保存类名与 previous 链
+     *
+     * @param array<int,array<string,mixed>> $errors 错误记录
+     * @return void
+     */
+    private function assertCollectedExceptionChain(array $errors): void {
+        $this->assertCount(1,$errors);
+        $this->assertSame(Exception::class,$errors[0]['exception_class']??null);
+        $this->assertSame('context_value',$errors[0]['data']['context_key']??null);
+        $this->assertSame(\RuntimeException::class,$errors[0]['exception_chain'][1]['class']??null);
+        $this->assertSame('inner fallback',$errors[0]['exception_chain'][1]['message']??null);
+    }
+
+    /**
      * 测试容器可用时经视图服务渲染错误页(配置里的 error_template)
      * @return void
      */

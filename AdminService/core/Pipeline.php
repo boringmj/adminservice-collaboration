@@ -2,6 +2,7 @@
 
 namespace AdminService;
 
+use AdminService\exception\RouteException;
 use base\Container as ContainerContract;
 use base\Request;
 
@@ -77,7 +78,7 @@ final class Pipeline {
      * @access public
      * @param mixed $middleware 中间件声明
      * @return array<array{middleware:string|object,priority:int}> 归一化条目
-     * @throws Exception 条目类型非法
+     * @throws RouteException 条目类型非法
      */
     public static function normalize(mixed $middleware): array {
         if($middleware===null||$middleware===array())
@@ -86,7 +87,7 @@ final class Pipeline {
         if(is_string($middleware)||is_object($middleware))
             return array(array('middleware'=>$middleware,'priority'=>0));
         if(!is_array($middleware))
-            throw new Exception('Invalid middleware declaration: expected class name, instance or array.',-428,array(
+            throw new RouteException('Invalid middleware declaration: expected class name, instance or array.',0,array(
                 'type'=>get_debug_type($middleware),
                 'value'=>is_scalar($middleware)?var_export($middleware,true):null
             ));

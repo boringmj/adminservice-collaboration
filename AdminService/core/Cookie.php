@@ -2,6 +2,7 @@
 
 namespace AdminService;
 
+use AdminService\exception\CookieException;
 use base\ConfigInterface;
 use base\Cookie as BaseCookie;
 use base\CookieOptions;
@@ -24,13 +25,6 @@ use function var_export;
  * - 由 Response 在发送阶段调用，不读取门面或全局容器
  */
 final class Cookie extends BaseCookie {
-
-    /**
-     * 错误码
-     */
-    private const ERROR_INVALID_SAMESITE=100402;
-    private const ERROR_SAMESITE_REQUIRES_SECURE=100403;
-    private const ERROR_INVALID_COOKIE=100405;
 
     /**
      * 配置
@@ -67,7 +61,7 @@ final class Cookie extends BaseCookie {
      * @param string $name 名称
      * @param CookieOptions|string $value 属性或值
      * @return void
-     * @throws Exception 名称或属性非法
+     * @throws CookieException 名称或属性非法
      */
     public function set(string $name,CookieOptions|string $value): void {
         $full_name=$this->config->get('cookie.prefix','').$name;
@@ -159,6 +153,7 @@ final class Cookie extends BaseCookie {
      * @access private
      * @param CookieOptions|string|array<string,mixed> $value 属性或值
      * @return CookieOptions
+     * @throws CookieException 选项非法
      */
     private function toOptions(CookieOptions|string|array $value): CookieOptions {
         if($value instanceof CookieOptions)
@@ -167,9 +162,10 @@ final class Cookie extends BaseCookie {
             try {
                 return CookieOptions::fromArray($value);
             } catch(\InvalidArgumentException $e) {
-                throw new Exception($e->getMessage(),self::ERROR_INVALID_COOKIE,array(
-                    'options'=>$value
-                ));
+                throw new CookieException($e->getMessage(),0,array(
+                    'options'=>$value,
+                    'error'=>$e->getMessage()
+                ),$e);
             }
         }
         return new CookieOptions($value);
@@ -191,7 +187,7 @@ final class Cookie extends BaseCookie {
      *     httponly:bool,
      *     samesite:string
      * }
-     * @throws Exception 属性非法
+     * @throws CookieException 属性非法
      */
     private function normalize(CookieOptions|string $value): array {
         $options=$value instanceof CookieOptions?$value:new CookieOptions($value);
@@ -203,29 +199,29 @@ final class Cookie extends BaseCookie {
         elseif(is_scalar($samesite_raw)||$samesite_raw instanceof Stringable) {
             $samesite=ucfirst(strtolower((string)$samesite_raw));
             if($samesite!==''&&SameSite::tryFrom($samesite)===null)
-                throw new Exception('Cookie SameSite value is invalid: '.$samesite,self::ERROR_INVALID_SAMESITE,array(
+                throw new CookieException('Cookie SameSite value is invalid: '.$samesite,0,array(
                     'samesite'=>$samesite
                 ));
         } else {
-            throw new Exception('Cookie SameSite value is invalid: '.var_export($samesite_raw,true),self::ERROR_INVALID_SAMESITE,array(
+            throw new CookieException('Cookie SameSite value is invalid: '.var_export($samesite_raw,true),0,array(
                 'samesite'=>$samesite_raw
             ));
         }
         $secure=(bool)($options->secure??$this->config->get('cookie.secure',false));
         if($samesite===SameSite::None->value&&!$secure)
-            throw new Exception('Cookie SameSite=None requires secure=true',self::ERROR_SAMESITE_REQUIRES_SECURE,array(
+            throw new CookieException('Cookie SameSite=None requires secure=true',0,array(
                 'samesite'=>$samesite
             ));
         $path=(string)($options->path??$this->config->get('cookie.path',''));
         $domain=(string)($options->domain??$this->config->get('cookie.domain',''));
         foreach(array('value'=>$options->value,'path'=>$path,'domain'=>$domain) as $field=>$item) {
             if(preg_match('/[\x00-\x1F\x7F]/',$item)===1)
-                throw new Exception('Cookie '.$field.' contains control characters.',self::ERROR_INVALID_COOKIE,array(
+                throw new CookieException('Cookie '.$field.' contains control characters.',0,array(
                     'field'=>$field
                 ));
             // setcookie() 拒绝 path / domain 中的空格、逗号与分号
             if($field!=='value'&&preg_match('/[\x20,;]/',$item)===1)
-                throw new Exception('Cookie '.$field.' contains invalid characters.',self::ERROR_INVALID_COOKIE,array(
+                throw new CookieException('Cookie '.$field.' contains invalid characters.',0,array(
                     'field'=>$field
                 ));
         }
@@ -246,11 +242,11 @@ final class Cookie extends BaseCookie {
      * @access private
      * @param string $name 名称
      * @return void
-     * @throws Exception 名称非法
+     * @throws CookieException 名称非法
      */
     private function assertName(string $name): void {
         if(preg_match('/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+\z/',$name)!==1)
-            throw new Exception('Cookie name is invalid.',self::ERROR_INVALID_COOKIE,array(
+            throw new CookieException('Cookie name is invalid.',0,array(
                 'name'=>$name
             ));
     }

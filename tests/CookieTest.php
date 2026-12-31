@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 use AdminService\Config\Repository;
 use AdminService\Cookie;
 use AdminService\Exception;
+use AdminService\exception\CookieException;
 use base\CookieOptions;
 
 use function time;
@@ -73,12 +74,17 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testInvalidSameSiteThrows(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100402);
-        $this->createCookie()->buildAll(array('name'=>array(
-            'value'=>'value',
-            'samesite'=>'Bad'
-        )));
+        try {
+            $this->createCookie()->buildAll(array('name'=>array(
+                'value'=>'value',
+                'samesite'=>'Bad'
+            )));
+            $this->fail('非法 SameSite 应抛出异常');
+        } catch(CookieException $e) {
+            $this->assertInstanceOf(Exception::class,$e);
+            $this->assertSame('Cookie SameSite value is invalid: Bad',$e->getMessage());
+            $this->assertSame(array('samesite'=>'Bad'),$e->getData());
+        }
     }
 
     /**
@@ -87,13 +93,17 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testSameSiteNoneRequiresSecure(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100403);
-        $this->createCookie()->buildAll(array('name'=>array(
-            'value'=>'value',
-            'samesite'=>'None',
-            'secure'=>false
-        )));
+        try {
+            $this->createCookie()->buildAll(array('name'=>array(
+                'value'=>'value',
+                'samesite'=>'None',
+                'secure'=>false
+            )));
+            $this->fail('SameSite=None 未配合 secure 应抛出异常');
+        } catch(CookieException $e) {
+            $this->assertSame('Cookie SameSite=None requires secure=true',$e->getMessage());
+            $this->assertSame(array('samesite'=>'None'),$e->getData());
+        }
     }
 
     /**
@@ -143,9 +153,13 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testInvalidNameThrows(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100405);
-        $this->createCookie()->build('bad name','value');
+        try {
+            $this->createCookie()->build('bad name','value');
+            $this->fail('非法 Cookie 名称应抛出异常');
+        } catch(CookieException $e) {
+            $this->assertSame('Cookie name is invalid.',$e->getMessage());
+            $this->assertSame(array('name'=>'bad name'),$e->getData());
+        }
     }
 
     /**
@@ -154,9 +168,13 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testControlCharacterValueThrows(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100405);
-        $this->createCookie()->build('name',new CookieOptions("a\r\nb"));
+        try {
+            $this->createCookie()->build('name',new CookieOptions("a\r\nb"));
+            $this->fail('值中的控制字符应抛出异常');
+        } catch(CookieException $e) {
+            $this->assertSame('Cookie value contains control characters.',$e->getMessage());
+            $this->assertSame(array('field'=>'value'),$e->getData());
+        }
     }
 
     /**
@@ -165,9 +183,13 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testTrailingNewlineNameThrows(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100405);
-        $this->createCookie()->build("name\n",'value');
+        try {
+            $this->createCookie()->build("name\n",'value');
+            $this->fail('名称尾随换行应抛出异常');
+        } catch(CookieException $e) {
+            $this->assertSame('Cookie name is invalid.',$e->getMessage());
+            $this->assertSame(array('name'=>"name\n"),$e->getData());
+        }
     }
 
     /**
@@ -177,9 +199,13 @@ class CookieTest extends TestCase {
      */
     public function testPrefixIsValidated(): void {
         $cookie=$this->createCookie(array('prefix'=>'bad prefix_'));
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100405);
-        $cookie->build('name','value');
+        try {
+            $cookie->build('name','value');
+            $this->fail('非法前缀应抛出异常');
+        } catch(CookieException $e) {
+            $this->assertSame('Cookie name is invalid.',$e->getMessage());
+            $this->assertSame(array('name'=>'bad prefix_name'),$e->getData());
+        }
     }
 
     /**
@@ -212,12 +238,21 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testUnknownOptionThrows(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100405);
-        $this->createCookie()->buildAll(array('name'=>array(
-            'value'=>'value',
-            'htponly'=>true
-        )));
+        try {
+            $this->createCookie()->buildAll(array('name'=>array(
+                'value'=>'value',
+                'htponly'=>true
+            )));
+            $this->fail('未知选项键应抛出异常');
+        } catch(CookieException $e) {
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(\InvalidArgumentException::class,$previous);
+            $this->assertSame($previous->getMessage(),$e->getMessage());
+            $data=$e->getData();
+            $this->assertSame(array('value'=>'value','htponly'=>true),$data['options']);
+            $this->assertSame($previous->getMessage(),$data['error']);
+            $this->assertStringContainsString('htponly',$data['error']);
+        }
     }
 
     /**
@@ -226,12 +261,16 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testPathWithInvalidCharactersThrows(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100405);
-        $this->createCookie()->buildAll(array('name'=>array(
-            'value'=>'value',
-            'path'=>'/my dir/'
-        )));
+        try {
+            $this->createCookie()->buildAll(array('name'=>array(
+                'value'=>'value',
+                'path'=>'/my dir/'
+            )));
+            $this->fail('path 非法字符应抛出异常');
+        } catch(CookieException $e) {
+            $this->assertSame('Cookie path contains invalid characters.',$e->getMessage());
+            $this->assertSame(array('field'=>'path'),$e->getData());
+        }
     }
 
     /**
@@ -240,13 +279,22 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testExpireAndExpiresConflictThrows(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100405);
-        $this->createCookie()->buildAll(array('name'=>array(
-            'value'=>'value',
-            'expire'=>60,
-            'expires'=>time()+60
-        )));
+        try {
+            $this->createCookie()->buildAll(array('name'=>array(
+                'value'=>'value',
+                'expire'=>60,
+                'expires'=>time()+60
+            )));
+            $this->fail('expire 与 expires 同时出现应抛出异常');
+        } catch(CookieException $e) {
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(\InvalidArgumentException::class,$previous);
+            $this->assertSame($previous->getMessage(),$e->getMessage());
+            $data=$e->getData();
+            $this->assertSame('value',$data['options']['value']);
+            $this->assertSame($previous->getMessage(),$data['error']);
+            $this->assertStringContainsString('expire',$data['error']);
+        }
     }
 
     /**
@@ -283,12 +331,21 @@ class CookieTest extends TestCase {
      * @return void
      */
     public function testBuildAllWrapsInvalidExpires(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100405);
-        $this->createCookie()->buildAll(array('name'=>array(
-            'value'=>'value',
-            'expires'=>'abc'
-        )));
+        try {
+            $this->createCookie()->buildAll(array('name'=>array(
+                'value'=>'value',
+                'expires'=>'abc'
+            )));
+            $this->fail('非法 expires 应抛出异常');
+        } catch(CookieException $e) {
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(\InvalidArgumentException::class,$previous);
+            $this->assertSame($previous->getMessage(),$e->getMessage());
+            $data=$e->getData();
+            $this->assertSame('value',$data['options']['value']);
+            $this->assertSame($previous->getMessage(),$data['error']);
+            $this->assertStringContainsString('expires',$data['error']);
+        }
     }
 
 }

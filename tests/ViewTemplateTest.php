@@ -8,6 +8,7 @@ use AdminService\Config\Repository;
 use AdminService\Exception;
 use AdminService\View;
 use AdminService\View\AllowedRoots;
+use AdminService\exception\ViewException;
 
 use function basename;
 use function dirname;
@@ -451,9 +452,13 @@ class ViewTemplateTest extends TestCase {
      * @return void
      */
     public function testUnencodableValueThrows(): void {
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100305);
-        $this->render('{{$val}}',array('val'=>array(\INF)));
+        try {
+            $this->render('{{$val}}',array('val'=>array(\INF)));
+            $this->fail('无法 JSON 编码的值应抛异常');
+        } catch(ViewException $e) {
+            $this->assertStringContainsString('Template value cannot be encoded as JSON:',$e->getMessage());
+            $this->assertSame(array(),$e->getData());
+        }
     }
 
     /**
@@ -503,8 +508,9 @@ class ViewTemplateTest extends TestCase {
             $view=new View();
             $view->init($file);
             $this->fail('模板路径越界应抛异常');
-        } catch(Exception $e) {
-            $this->assertSame(100304,$e->getCode());
+        } catch(ViewException $e) {
+            $this->assertSame('Template path is outside allowed roots.',$e->getMessage());
+            $this->assertSame(array('template_path'=>$file),$e->getData());
         } finally {
             @unlink($file);
             @rmdir($dir);

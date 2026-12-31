@@ -9,6 +9,7 @@ use AdminService\Config;
 use AdminService\HttpRequest;
 use AdminService\Main;
 use AdminService\Response as HttpResponse;
+use AdminService\exception\RouteException;
 use AdminService\Router\RouteItem;
 use AdminService\Router\Router;
 use base\Attribute\Method;
@@ -185,9 +186,15 @@ class RouteProducesTest extends TestCase {
     public function testUnknownPolicyThrows(): void {
         $this->useRoutes("\$router->get('/p/json',array(\\Tests\\Fixtures\\ProducesController::class,'jsonOnly'));");
         $this->usePolicy('strick');
-        $this->expectException(\AdminService\Exception::class);
-        $this->expectExceptionCode(-427);
-        $this->dispatch('/p/json','GET',array('Accept'=>'text/html'));
+        try {
+            $this->dispatch('/p/json','GET',array('Accept'=>'text/html'));
+            $this->fail('非法内容协商策略应抛出异常');
+        } catch(RouteException $e) {
+            $this->assertStringContainsString("'strick'",$e->getMessage());
+            $this->assertSame('response.default.negotiation',$e->getData()['key'] ?? null);
+            $this->assertSame('strick',$e->getData()['policy'] ?? null);
+            $this->assertSame(array('off','fallback','strict'),$e->getData()['allowed'] ?? null);
+        }
     }
 
     /**
@@ -273,7 +280,7 @@ class RouteProducesTest extends TestCase {
      */
     public function testExplicitTypeOutsideProducesThrows(): void {
         $this->useRoutes("\$router->get('/p/wrong',array(\\Tests\\Fixtures\\ProducesController::class,'wrongType'));");
-        $this->expectException(\AdminService\Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('not declared by #[Produces]');
         $this->dispatch('/p/wrong','GET',array('Accept'=>'application/json'));
     }

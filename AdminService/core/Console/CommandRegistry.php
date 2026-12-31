@@ -2,7 +2,7 @@
 
 namespace AdminService\Console;
 
-use AdminService\Exception;
+use AdminService\exception\ConsoleException;
 use base\CommandInterface;
 
 use function array_filter;
@@ -58,7 +58,7 @@ final class CommandRegistry {
 
     /**
      * 延迟到 finalize() 抛出的别名 / 快捷绑定冲突
-     * @var array<int,Exception>
+     * @var array<int,ConsoleException>
      */
     private array $conflicts=array();
 
@@ -74,21 +74,21 @@ final class CommandRegistry {
      * @access public
      * @param CommandInterface $command 命令
      * @return self
-     * @throws Exception 命令路径为空或重复
+     * @throws ConsoleException 命令路径为空或重复
      */
     public function register(CommandInterface $command): self {
         $name=$this->normalize($command->name());
         if($name===''||preg_match('/^[a-z0-9-]+(?: [a-z0-9-]+)*$/',$name)!==1)
-            throw new Exception('Command name is invalid: '.$name,100601,array(
+            throw new ConsoleException('Command name is invalid: '.$name,0,array(
                 'command'=>$name
             ));
         if(isset($this->commands[$name]))
-            throw new Exception('Command is already registered: '.$name,100602,array(
+            throw new ConsoleException('Command is already registered: '.$name,0,array(
                 'command'=>$name
             ));
         foreach($this->commands as $existing=>$registered) {
             if(str_starts_with($existing,$name.' ')||str_starts_with($name,$existing.' '))
-                throw new Exception('Command path conflicts with an existing command: '.$name,100611,array(
+                throw new ConsoleException('Command path conflicts with an existing command: '.$name,0,array(
                     'command'=>$name,
                     'existing'=>$existing
                 ));
@@ -104,7 +104,7 @@ final class CommandRegistry {
             if($alias==='')
                 continue;
             if(preg_match('/^[a-z0-9-]+(?: [a-z0-9-]+)*$/',$alias)!==1)
-                throw new Exception('Command alias is invalid: '.$alias,100612,array(
+                throw new ConsoleException('Command alias is invalid: '.$alias,0,array(
                     'alias'=>$alias,
                     'command'=>$name
                 ));
@@ -112,7 +112,7 @@ final class CommandRegistry {
                 continue;
             $existing=$this->aliases[$alias]??null;
             if($existing!==null&&$existing!==$name) {
-                $this->conflicts[]=new Exception('Command alias conflict: '.$alias,100603,array(
+                $this->conflicts[]=new ConsoleException('Command alias conflict: '.$alias,0,array(
                     'alias'=>$alias,
                     'existing'=>$existing,
                     'command'=>$name
@@ -132,20 +132,20 @@ final class CommandRegistry {
      * @param string $shortcut 简化路径
      * @param string $target 规范命令路径或命令别名
      * @return self
-     * @throws Exception 快捷绑定为空或重复
+     * @throws ConsoleException 快捷绑定为空或重复
      */
     public function shortcut(string $shortcut,string $target): self {
         $shortcut=$this->normalize($shortcut);
         $target=$this->normalize($target);
         if($shortcut===''||$target==='')
-            throw new Exception('Command shortcut is empty.',100604);
+            throw new ConsoleException('Command shortcut is empty.');
         if(preg_match('/^[a-z0-9-]+(?: [a-z0-9-]+)*$/',$shortcut)!==1)
-            throw new Exception('Command shortcut is invalid: '.$shortcut,100613,array(
+            throw new ConsoleException('Command shortcut is invalid: '.$shortcut,0,array(
                 'shortcut'=>$shortcut
             ));
         $existing=$this->shortcuts[$shortcut]??null;
         if($existing!==null&&$existing!==$target) {
-            $this->conflicts[]=new Exception('Command shortcut conflict: '.$shortcut,100605,array(
+            $this->conflicts[]=new ConsoleException('Command shortcut conflict: '.$shortcut,0,array(
                 'shortcut'=>$shortcut,
                 'existing'=>$existing,
                 'target'=>$target
@@ -169,7 +169,7 @@ final class CommandRegistry {
      *     consumed:int,
      *     remaining:array<int,string>
      * }
-     * @throws Exception 别名 / 快捷绑定冲突
+     * @throws ConsoleException 别名 / 快捷绑定冲突
      */
     public function resolve(array $tokens): array {
         $this->finalize();
@@ -295,7 +295,7 @@ final class CommandRegistry {
      *
      * @access public
      * @return void
-     * @throws Exception 别名 / 快捷绑定冲突或目标不存在
+     * @throws ConsoleException 别名 / 快捷绑定冲突或目标不存在
      */
     public function finalize(): void {
         if($this->conflicts!==array())
@@ -304,12 +304,12 @@ final class CommandRegistry {
             return;
         foreach($this->aliases as $alias=>$target) {
             if(isset($this->commands[$alias])||isset($this->groups[$alias]))
-                throw new Exception('Command alias conflicts with a command or group: '.$alias,100606,array(
+                throw new ConsoleException('Command alias conflicts with a command or group: '.$alias,0,array(
                     'alias'=>$alias
                 ));
             $resolved=$this->resolveTarget($target);
             if($resolved===null)
-                throw new Exception('Command alias target is missing: '.$target,100607,array(
+                throw new ConsoleException('Command alias target is missing: '.$target,0,array(
                     'alias'=>$alias,
                     'target'=>$target
                 ));
@@ -319,12 +319,12 @@ final class CommandRegistry {
             if(isset($this->commands[$shortcut])
                 ||isset($this->aliases[$shortcut])
                 ||isset($this->groups[$shortcut]))
-                throw new Exception('Command shortcut conflicts with a command, alias or group: '.$shortcut,100608,array(
+                throw new ConsoleException('Command shortcut conflicts with a command, alias or group: '.$shortcut,0,array(
                     'shortcut'=>$shortcut
                 ));
             $resolved=$this->resolveTarget($target,true);
             if($resolved===null)
-                throw new Exception('Command shortcut target is missing: '.$target,100609,array(
+                throw new ConsoleException('Command shortcut target is missing: '.$target,0,array(
                     'shortcut'=>$shortcut,
                     'target'=>$target
                 ));
@@ -340,13 +340,13 @@ final class CommandRegistry {
      * @param string $target 规范路径或别名
      * @param bool $allow_group 是否允许指向分组
      * @return string|null 规范命令或分组路径
-     * @throws Exception 别名循环
+     * @throws ConsoleException 别名循环
      */
     private function resolveTarget(string $target,bool $allow_group=false): ?string {
         $seen=array();
         while(isset($this->aliases[$target])) {
             if(isset($seen[$target]))
-                throw new Exception('Command alias cycle detected: '.$target,100610,array(
+                throw new ConsoleException('Command alias cycle detected: '.$target,0,array(
                     'alias'=>$target
                 ));
             $seen[$target]=true;

@@ -5,9 +5,9 @@ namespace Tests;
 use PHPUnit\Framework\TestCase;
 
 use AdminService\Config;
-use AdminService\Exception;
 use AdminService\View;
 use AdminService\View\Source\FileSource;
+use AdminService\exception\ViewException;
 use stdClass;
 
 use function chdir;
@@ -147,9 +147,13 @@ class ViewTest extends TestCase {
     public function testInitRejectsUnresolvableTemplatePath(): void {
         UnreadableViewStream::register();
         $view=new View();
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100304);
-        $view->init('unreadableview://template');
+        try {
+            $view->init('unreadableview://template');
+            $this->fail('无法解析的模板路径应抛异常');
+        } catch(ViewException $e) {
+            $this->assertSame('Template path must be a regular file under allowed roots.',$e->getMessage());
+            $this->assertSame(array('template_path'=>'unreadableview://template'),$e->getData());
+        }
     }
 
     /**
@@ -164,9 +168,14 @@ class ViewTest extends TestCase {
         file_put_contents($file,'x');
         try {
             $view=new View();
-            $this->expectException(Exception::class);
-            $this->expectExceptionCode(100304);
-            $view->init('file:///'.str_replace('\\','/',$file));
+            $wrapper='file:///'.str_replace('\\','/',$file);
+            try {
+                $view->init($wrapper);
+                $this->fail('包装器路径应被拒绝');
+            } catch(ViewException $e) {
+                $this->assertSame('Template path must be a regular file under allowed roots.',$e->getMessage());
+                $this->assertSame(array('template_path'=>$wrapper),$e->getData());
+            }
         } finally {
             @unlink($file);
             @rmdir($dir);
@@ -342,9 +351,13 @@ class ViewTest extends TestCase {
         set_config($configs);
         try {
             $view=new View();
-            $this->expectException(Exception::class);
-            $this->expectExceptionCode(100304);
-            $view->init($file);
+            try {
+                $view->init($file);
+                $this->fail('允许根不可用时应抛异常');
+            } catch(ViewException $e) {
+                $this->assertSame('Template allowed roots are unavailable.',$e->getMessage());
+                $this->assertSame(array('template_path'=>$file),$e->getData());
+            }
         } finally {
             load_framework_config();
             @unlink($file);
@@ -358,9 +371,13 @@ class ViewTest extends TestCase {
      */
     public function testFileSourceThrowsWhenTemplateCannotBeRead(): void {
         UnreadableViewStream::register();
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100302);
-        new FileSource('unreadableview://template');
+        try {
+            new FileSource('unreadableview://template');
+            $this->fail('模板读取失败应抛异常');
+        } catch(ViewException $e) {
+            $this->assertSame('Template file read failed.',$e->getMessage());
+            $this->assertSame(array('template_path'=>'unreadableview://template'),$e->getData());
+        }
     }
 
     /**
@@ -371,9 +388,13 @@ class ViewTest extends TestCase {
     public function testInitMissingLocalTemplateReportsNotFound(): void {
         $path=dirname(__DIR__).'/AdminService/app/demo/view/Index/missing_'.uniqid('',true).'.html';
         $view=new View();
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100301);
-        $view->init($path);
+        try {
+            $view->init($path);
+            $this->fail('缺失模板应抛异常');
+        } catch(ViewException $e) {
+            $this->assertSame('Template file not found.',$e->getMessage());
+            $this->assertSame(array('template_path'=>$path),$e->getData());
+        }
     }
 
     /**
@@ -389,9 +410,13 @@ class ViewTest extends TestCase {
         set_config($configs);
         try {
             $view=new View();
-            $this->expectException(Exception::class);
-            $this->expectExceptionCode(100301);
-            $view->init($dir.'/template.html');
+            try {
+                $view->init($dir.'/template.html');
+                $this->fail('目录应按非普通文件拒绝');
+            } catch(ViewException $e) {
+                $this->assertSame('Template file not found.',$e->getMessage());
+                $this->assertSame(array('template_path'=>$dir.'/template.html'),$e->getData());
+            }
         } finally {
             load_framework_config();
             @rmdir($dir.'/template.html');
@@ -426,9 +451,13 @@ class ViewTest extends TestCase {
      */
     public function testFileSourceWithResolvedPathStillRequiresReadable(): void {
         $missing=sys_get_temp_dir().'/view_missing_'.uniqid('',true).'.html';
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100302);
-        new FileSource($missing,$missing);
+        try {
+            new FileSource($missing,$missing);
+            $this->fail('不可读模板应抛异常');
+        } catch(ViewException $e) {
+            $this->assertSame('Template file read failed.',$e->getMessage());
+            $this->assertSame(array('template_path'=>$missing),$e->getData());
+        }
     }
 
     /**
@@ -441,12 +470,45 @@ class ViewTest extends TestCase {
         file_put_contents($file,'x');
         try {
             $view=new View();
-            $this->expectException(Exception::class);
-            $this->expectExceptionCode(100304);
-            $view->init($file);
+            try {
+                $view->init($file);
+                $this->fail('允许根外模板应被拒绝');
+            } catch(ViewException $e) {
+                $this->assertSame('Template path is outside allowed roots.',$e->getMessage());
+                $this->assertSame(array('template_path'=>$file),$e->getData());
+            }
         } finally {
             @unlink($file);
         }
+    }
+
+    /**
+     * 未初始化且未设置模板路径时渲染抛 ViewException
+     *
+     * @return void
+     */
+    public function testRenderWithoutTemplateThrowsViewException(): void {
+        $view=new View();
+        try {
+            $view->render();
+            $this->fail('未初始化视图应抛异常');
+        } catch(ViewException $e) {
+            $this->assertSame('View not initialized.',$e->getMessage());
+            $this->assertSame(array(),$e->getData());
+        }
+    }
+
+    /**
+     * ViewException 继承通用异常基类并保留 data
+     *
+     * @return void
+     */
+    public function testViewExceptionExtendsAdminServiceException(): void {
+        $exception=new ViewException('view failed',0,array('template_path'=>'demo.html'));
+        $this->assertInstanceOf(\AdminService\Exception::class,$exception);
+        $this->assertSame('view failed',$exception->getMessage());
+        $this->assertSame(array('template_path'=>'demo.html'),$exception->getData());
+        $this->assertNull($exception->getPrevious());
     }
 
 }

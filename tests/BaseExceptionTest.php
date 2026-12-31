@@ -57,10 +57,9 @@ class BaseExceptionTest extends TestCase {
      */
     public function testExceptionKeepsPrevious(): void {
         $previous=new \RuntimeException('inner');
-        $exception=new DependencyException('outer',1,array('a'=>1),$previous);
+        $exception=new DependencyException('outer',0,array('a'=>1),$previous);
         $this->assertSame($previous,$exception->getPrevious());
         $this->assertSame(array('a'=>1),$exception->getData());
-        $this->assertSame(1,$exception->getCode());
     }
 
 }

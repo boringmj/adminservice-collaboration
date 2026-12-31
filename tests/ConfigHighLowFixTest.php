@@ -9,6 +9,7 @@ use AdminService\Config\Env;
 use AdminService\Config\Repository;
 use AdminService\Exception;
 use AdminService\File;
+use AdminService\exception\FileException;
 use AdminService\Runtime;
 use AdminService\View\Parser\Lexer;
 
@@ -56,9 +57,10 @@ class ConfigHighLowFixTest extends TestCase {
                 try {
                     new File('scalar',$config);
                     $this->fail('JSON 标量应抛解码失败异常: '.$content);
-                } catch(Exception $e) {
-                    $this->assertSame(100102,$e->getCode(),'JSON 标量错误码: '.$content);
+                } catch(FileException $e) {
+                    $this->assertStringContainsString('File decode failed',$e->getMessage(),'JSON 标量异常消息: '.$content);
                     $this->assertStringContainsString($path,$e->getMessage(),'错误信息应包含文件路径');
+                    $this->assertSame($path,$e->getData()['file_path']);
                 }
             }
         } finally {

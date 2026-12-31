@@ -2,6 +2,7 @@
 
 namespace AdminService;
 
+use AdminService\exception\RouteException;
 use base\NegotiationPolicy;
 use Stringable;
 
@@ -36,12 +37,12 @@ final class Negotiator {
      * 解析内容协商策略
      *
      * - 接受 `NegotiationPolicy` 枚举或 `strict` / `fallback` / `off` 字符串
-     * - 未知值抛 `AdminService\Exception`(-427)
+     * - 未知值抛 `AdminService\exception\RouteException`
      *
      * @access public
      * @param mixed $policy 策略配置值
      * @return NegotiationPolicy
-     * @throws Exception 策略值非法
+     * @throws RouteException 策略值非法
      */
     public static function policy(mixed $policy): NegotiationPolicy {
         if($policy instanceof NegotiationPolicy)
@@ -54,7 +55,7 @@ final class Negotiator {
                 return $resolved;
         }
         $value_text=is_scalar($policy)||$policy===null?var_export($policy,true):get_debug_type($policy);
-        throw new Exception('Response negotiation policy "response.default.negotiation" must be one of "off", "fallback", "strict", got '.$value_text.'.',-427,array(
+        throw new RouteException('Response negotiation policy "response.default.negotiation" must be one of "off", "fallback", "strict", got '.$value_text.'.',0,array(
             'key'=>'response.default.negotiation',
             'policy'=>$policy,
             'allowed'=>array('off','fallback','strict')

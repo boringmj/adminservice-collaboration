@@ -10,7 +10,7 @@ use AdminService\Config\Bootstrapper;
 use AdminService\Config\Env;
 use AdminService\Config\Repository;
 use AdminService\Cookie;
-use AdminService\Exception;
+use AdminService\exception\RouteException;
 use AdminService\HttpRequest;
 use AdminService\Log;
 use AdminService\Log\Manager;
@@ -176,7 +176,7 @@ class OptionEnumTest extends TestCase {
     }
 
     /**
-     * 测试: 内容协商策略非法时统一抛 -427
+     * 测试: 内容协商策略非法时抛出路由异常
      *
      * @return void
      */
@@ -189,9 +189,11 @@ class OptionEnumTest extends TestCase {
                 'server'=>array('REQUEST_METHOD'=>'GET')
             )));
             $this->fail('非法内容协商策略应抛异常');
-        } catch(Exception $e) {
-            $this->assertSame(-427,$e->getCode());
+        } catch(RouteException $e) {
             $this->assertStringContainsString("'strick'",$e->getMessage());
+            $this->assertSame('response.default.negotiation',$e->getData()['key'] ?? null);
+            $this->assertSame('strick',$e->getData()['policy'] ?? null);
+            $this->assertSame(array('off','fallback','strict'),$e->getData()['allowed'] ?? null);
         }
     }
 

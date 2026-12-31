@@ -22,8 +22,8 @@ class Exception extends BaseException {
      *
      * @access public
      * @param string $message
-     * @param int $error_code
-     * @param array<mixed> $data
+     * @param int $error_code 错误码占位, 框架不再分配错误码
+     * @param array<string,mixed> $data
      * @param \Throwable|null $previous 原始异常
      * @throws Exception
      * @throws ReflectionException
@@ -39,11 +39,10 @@ class Exception extends BaseException {
         try{
             //写入日志
             $container->get(LogInterface::class)->error(
-                '{class_name}({error_code}): {message} | data: {data} in {file} on line {line}, trace: {trace}',
+                '{class_name}: {message} | data: {data} in {file} on line {line}, trace: {trace}',
                 array(
                     'class_name'=>get_called_class(),
                     'message'=>$message,
-                    'error_code'=>$error_code,
                     'data'=>json_encode($data),
                     'file'=>$this->getFile(),
                     'line'=>$this->getLine(),
@@ -63,7 +62,7 @@ class Exception extends BaseException {
      * @return void
      */
     public function echo(): void {
-        echo $this->error_code.':'.$this->getMessage()."<br>\n";
+        echo $this->getMessage()."<br>\n";
         echo "File: ".$this->getFile()."<br>\n";
         echo "Line: ".$this->getLine()."<br>\n";
         echo "Trace: ".$this->getTraceAsString()."<br>\n";
@@ -84,11 +83,10 @@ class Exception extends BaseException {
      * 返回错误信息
      * 
      * @access public
-     * @return array
+     * @return array{message:string}
      */
     public function returnError(): array {
         return array(
-            'error_code'=>$this->error_code,
             'message'=>$this->getMessage()
         );
     }

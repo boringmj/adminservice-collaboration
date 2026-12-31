@@ -16,6 +16,7 @@ use AdminService\Console\Command\WorkerStartCommand;
 use AdminService\Console\CommandRegistry;
 use AdminService\Console\Input;
 use AdminService\Console\Output;
+use AdminService\exception\ConsoleException;
 use base\CommandExitCode;
 use base\CommandInterface;
 use InvalidArgumentException;
@@ -144,7 +145,7 @@ final class Console {
      *
      * @access public
      * @return self
-     * @throws Exception
+     * @throws ConsoleException
      */
     public function init(): self {
         if($this->initialized)
@@ -169,23 +170,23 @@ final class Console {
         $this->register(new SystemCheckCommand($config,$this->bootstrapper));
         $commands=$config->get('console.commands',array());
         if(!is_array($commands))
-            throw new Exception('console.commands must be an array.',100701);
+            throw new ConsoleException('console.commands must be an array.');
         foreach($commands as $class) {
             if(!is_string($class)||$class==='')
-                throw new Exception('console.commands contains an invalid class name.',100702);
+                throw new ConsoleException('console.commands contains an invalid class name.');
             $command=$container->get($class);
             if(!$command instanceof CommandInterface)
-                throw new Exception('Console command must implement base\\CommandInterface: '.$class,100703,array(
+                throw new ConsoleException('Console command must implement base\\CommandInterface: '.$class,0,array(
                     'command'=>$class
                 ));
             $this->register($command);
         }
         $shortcuts=$config->get('console.shortcuts',array());
         if(!is_array($shortcuts))
-            throw new Exception('console.shortcuts must be an array.',100704);
+            throw new ConsoleException('console.shortcuts must be an array.');
         foreach($shortcuts as $shortcut=>$target) {
             if(!is_string($shortcut)||!is_string($target))
-                throw new Exception('console.shortcuts contains an invalid entry.',100705);
+                throw new ConsoleException('console.shortcuts contains an invalid entry.');
             $this->shortcut($shortcut,$target);
         }
         $this->registry->finalize();

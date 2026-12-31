@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 use AdminService\App;
 use AdminService\Container;
-use AdminService\Exception;
+use AdminService\exception\RouteException;
 use AdminService\HttpRequest;
 use AdminService\Pipeline;
 use AdminService\Router\RouteItem;
@@ -282,7 +282,7 @@ class RouterTest extends TestCase {
         $this->assertSame('/p',$slash->url('n'));
         // 归一化后形状相同: 同一分组内同时注册即冲突
         $both=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $both->group(array('prefix'=>'/p'),function(Router $router): void {
             $router->get('',array('C','x'));
             $router->get('/',array('C','y'));
@@ -408,8 +408,9 @@ class RouterTest extends TestCase {
             try {
                 Pipeline::normalize($declaration);
                 $this->fail('非法中间件声明应抛出异常');
-            } catch(Exception $e) {
-                $this->assertSame(-428,$e->getCode());
+            } catch(RouteException $e) {
+                $this->assertSame('Invalid middleware declaration: expected class name, instance or array.',$e->getMessage());
+                $this->assertSame(array('type'=>'int','value'=>'42'),$e->getData());
             }
         }
     }
@@ -423,11 +424,16 @@ class RouterTest extends TestCase {
      */
     public function testGroupUnknownKeyThrows(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(-429);
-        $router->group(array('prefix'=>'/x','middlewares'=>array(FirstMiddleware::class)),static function(Router $router): void {
-            $router->get('/y',array('C','y'));
-        });
+        try {
+            $router->group(array('prefix'=>'/x','middlewares'=>array(FirstMiddleware::class)),static function(Router $router): void {
+                $router->get('/y',array('C','y'));
+            });
+            $this->fail('未知分组属性应抛出异常');
+        } catch(RouteException $e) {
+            $this->assertSame('Unknown route group attribute.',$e->getMessage());
+            $this->assertSame(array('prefix','middleware'),$e->getData()['allowed'] ?? null);
+            $this->assertSame(array('middlewares'),$e->getData()['unknown'] ?? null);
+        }
     }
 
     /**
@@ -453,7 +459,7 @@ class RouterTest extends TestCase {
     public function testUrlGenerationMissingParameter(): void {
         $router=new Router();
         $router->get('/user/{id}',array('C','show'))->name('user.show');
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->url('user.show');
     }
 
@@ -463,7 +469,7 @@ class RouterTest extends TestCase {
      */
     public function testUrlGenerationUnknownName(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->url('missing');
     }
 
@@ -582,7 +588,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceAttributeRejectsNonInstantiableClass(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('must be instantiable');
         $router->registerAttributes(array(AbstractResourceController::class));
     }
@@ -635,7 +641,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceAutoPruneRejectsNoActions(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('no actions');
         $router->resource('/empty',NoResourceActionController::class);
     }
@@ -647,7 +653,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceAutoPruneRejectsNonPublicAction(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('destroy');
         $router->resource('/guarded',InaccessibleResourceController::class);
     }
@@ -690,7 +696,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceOnlyRequiresActions(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('destroy');
         $router->resource('/partial',PartialResourceController::class,only: array('index','destroy'));
     }
@@ -702,7 +708,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceOnlyRejectsUnknownAction(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('create');
         $router->apiResource('/files',ApiResourceController::class,only: array('create'));
     }
@@ -714,7 +720,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceExceptRejectsUnknownAction(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('create');
         $router->apiResource('/files',ApiResourceController::class,except: array('create'));
     }
@@ -743,7 +749,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceExceptRequiresRemainingActions(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('create');
         $router->resource('/partial',PartialResourceController::class,except: array('destroy'));
     }
@@ -755,7 +761,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceExceptRejectsEmptyResult(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('no actions');
         $router->apiResource('/files',ApiResourceController::class,except: array(
             'index','store','show','update','destroy'
@@ -769,7 +775,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceMissingControllerThrows(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('Class "Tests\\Fixtures\\MissingResourceController" not found.');
         $router->resource('/missing','Tests\\Fixtures\\MissingResourceController');
     }
@@ -781,7 +787,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceOnlyAndExceptAreMutuallyExclusive(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('both');
         $router->resource('/conflict',ResourceController::class,only: array('index'),except: array('destroy'));
     }
@@ -793,7 +799,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceOnlyAndExceptMutualCheckPrecedesActionValidation(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('both');
         $router->resource('/conflict',ResourceController::class,only: array('invalid'),except: array('destroy'));
     }
@@ -837,7 +843,7 @@ class RouterTest extends TestCase {
      */
     public function testResourceAttributeRejectsNoActions(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('no actions');
         $router->registerAttributes(array(NoResourceActionController::class));
     }
@@ -939,7 +945,7 @@ class RouterTest extends TestCase {
      */
     public function testRouteParameterBindingRejectsUnknownParameter(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('unknown parameter');
         $router->get('/bad/{name}',array(RouteBindingController::class,'route'))
             ->bind(array('missing'=>'first_name'));
@@ -952,7 +958,7 @@ class RouterTest extends TestCase {
      */
     public function testRouteParameterBindingRejectsDuplicateTarget(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('target is duplicated');
         $router->get('/dup/{first}/{last}',array(RouteBindingController::class,'route'))
             ->bind(array('first'=>'same','last'=>'same'));
@@ -967,7 +973,7 @@ class RouterTest extends TestCase {
         $router=new Router();
         $item=$router->get('/missing/{name}',array(RouteBindingController::class,'route'))
             ->bind(array('name'=>'missing'));
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('not a handler parameter');
         $item->getBindings();
     }
@@ -981,7 +987,7 @@ class RouterTest extends TestCase {
         $router=new Router();
         $router->registerAttributes(array(RouteBindingController::class));
         $item=$router->find('GET','/bind/unknown/1')[0];
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('unknown parameter');
         $item->getBindings();
     }
@@ -995,7 +1001,7 @@ class RouterTest extends TestCase {
         $router=new Router();
         $router->registerAttributes(array(RouteBindingController::class));
         $item=$router->find('GET','/bind/duplicate/1')[0];
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('declared more than once');
         $item->getBindings();
     }
@@ -1025,8 +1031,18 @@ class RouterTest extends TestCase {
      */
     public function testAttributeRegistrationRejectsMissingClass(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
-        $router->registerAttributes(array('Tests\\Fixtures\\NoSuchController'));
+        try {
+            $router->registerAttributes(array('Tests\\Fixtures\\NoSuchController'));
+            $this->fail('缺失控制器类应抛出 RouteException');
+        } catch(RouteException $e) {
+            $this->assertInstanceOf(\AdminService\Exception::class,$e);
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(\ReflectionException::class,$previous);
+            $this->assertSame(array(
+                'class'=>'Tests\\Fixtures\\NoSuchController',
+                'error'=>$previous->getMessage()
+            ),$e->getData());
+        }
     }
 
     /**
@@ -1036,7 +1052,7 @@ class RouterTest extends TestCase {
      */
     public function testAttributeRegistrationRejectsNonString(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->registerAttributes(array(123));
     }
 
@@ -1091,7 +1107,7 @@ class RouterTest extends TestCase {
      */
     public function testInvalidRoutePath(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->get('/user/{bad-name}',array('C','show'));
     }
 
@@ -1101,7 +1117,7 @@ class RouterTest extends TestCase {
      */
     public function testDuplicateRouteParameter(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->get('/user/{id}/{id}',array('C','show'));
     }
 
@@ -1150,7 +1166,7 @@ class RouterTest extends TestCase {
      */
     public function testOptionalParameterMustBeAtEnd(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->get('/bad/{x?}/tail',array('C','index'));
     }
 
@@ -1178,7 +1194,7 @@ class RouterTest extends TestCase {
     public function testOptionalParameterOrderViolation(): void {
         $router=new Router();
         $router->get('/a/{b?}/{c?}',array('C','x'))->name('a');
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->url('a',array('c'=>'2'));
     }
 
@@ -1191,10 +1207,10 @@ class RouterTest extends TestCase {
         try {
             $router->get('/bad/{x?}tail',array('C','index'));
             $this->fail('预期抛出异常');
-        } catch(Exception $e) {
+        } catch(RouteException $e) {
             $this->assertStringContainsString('Optional route parameter',$e->getMessage());
         }
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->get('/bad/{x?}/{y}',array('C','index'));
     }
 
@@ -1334,7 +1350,7 @@ class RouterTest extends TestCase {
     public function testDuplicateRouteThrows(): void {
         $router=new Router();
         $router->get('/dup',array('C','a'));
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->get('/dup',array('C','b'));
     }
 
@@ -1345,7 +1361,7 @@ class RouterTest extends TestCase {
     public function testEquivalentDynamicRouteThrows(): void {
         $router=new Router();
         $router->get('/user/{id}',array('C','a'));
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->get('/user/{uid}',array('C','b'));
     }
 
@@ -1368,7 +1384,7 @@ class RouterTest extends TestCase {
     public function testAnyConflictsWithSpecificMethod(): void {
         $router=new Router();
         $router->get('/mix',array('C','index'));
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->any('/mix',array('C','any'));
     }
 
@@ -1392,7 +1408,7 @@ class RouterTest extends TestCase {
         $router=new Router();
         // RouteController::hello 上声明了 #[Route('GET','/hello/{name}')]
         $router->get('/hello/{name}',array('C','show'));
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->registerAttributes(array(RouteController::class));
     }
 
@@ -1418,7 +1434,7 @@ class RouterTest extends TestCase {
      */
     public function testWildcardMustBeAtEnd(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->get('/a/*/b',array('C','x'));
     }
 
@@ -1479,7 +1495,7 @@ class RouterTest extends TestCase {
         $router=new Router();
         $router->get('/n1',array('C','a'))->name('dup');
         $router->get('/n2',array('C','b'))->name('dup');
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->assertNamesUnique();
     }
 
@@ -1492,7 +1508,7 @@ class RouterTest extends TestCase {
         $router=new Router();
         $route=$router->get('/empty-name',array('C','x'));
 
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('Route name must not be empty.');
         $route->name('');
     }
@@ -1531,7 +1547,7 @@ class RouterTest extends TestCase {
         $router=new Router();
         $router->get('/u/{id:\d+}',array('C','s'))->name('u');
         $this->assertSame('/u/42',$router->url('u',array('id'=>42)));
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->url('u',array('id'=>'abc'));
     }
 
@@ -1632,7 +1648,7 @@ class RouterTest extends TestCase {
             ."};\n"
         );
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $this->expectExceptionMessage('Route name must not be empty.');
         try {
             $router->load($file);
@@ -1649,7 +1665,7 @@ class RouterTest extends TestCase {
         $file=tempnam(sys_get_temp_dir(),'route_');
         file_put_contents($file,"<?php\n// 未返回闭包\n");
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         try {
             $router->load($file);
         } finally {
@@ -1663,7 +1679,7 @@ class RouterTest extends TestCase {
      */
     public function testLoadMissingRouteFile(): void {
         $router=new Router();
-        $this->expectException(Exception::class);
+        $this->expectException(RouteException::class);
         $router->load(__DIR__.'/no-such-routes.php');
     }
 

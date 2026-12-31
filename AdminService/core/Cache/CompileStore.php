@@ -4,7 +4,7 @@ namespace AdminService\Cache;
 
 use AdminService\Config;
 use AdminService\Config\Repository;
-use AdminService\Exception;
+use AdminService\exception\CacheException;
 use AdminService\Runtime;
 use base\CacheCompileMode;
 use base\CacheTarget;
@@ -55,12 +55,6 @@ use function var_export;
  * @version 1.0.0
  */
 final class CompileStore {
-
-    /**
-     * 错误码
-     */
-    private const ERROR_INVALID_NAME=100301;
-    private const ERROR_DIRECTORY_FAILED=100302;
 
     /**
      * 配置
@@ -181,7 +175,7 @@ final class CompileStore {
      * @param callable():mixed $builder 构建回调(无参数)
      * @param string|null $context 配置上下文(用于零探测模式下识别配置切换)
      * @return mixed
-     * @throws Exception 缓存名非法
+     * @throws CacheException 缓存名非法
      */
     public function load(string $name,callable $fingerprint,callable $builder,?string $context=null): mixed {
         $name=$this->assertName($name);
@@ -212,7 +206,7 @@ final class CompileStore {
      * @access public
      * @param string $name 缓存名
      * @return string
-     * @throws Exception 缓存名非法
+     * @throws CacheException 缓存名非法
      */
     public function path(string $name): string {
         return $this->compileRoot().'/'.$this->assertName($name).'.cache.php';
@@ -240,7 +234,7 @@ final class CompileStore {
      *     valid:bool,
      *     reason:string|null
      * }
-     * @throws Exception 缓存名非法
+     * @throws CacheException 缓存名非法
      */
     public function inspect(string $name,bool $load_payload=true): array {
         $name=$this->assertName($name);
@@ -300,7 +294,7 @@ final class CompileStore {
      * @access public
      * @param string $name 缓存名
      * @return bool
-     * @throws Exception 缓存名非法
+     * @throws CacheException 缓存名非法
      */
     public function enabled(string $name): bool {
         $name=$this->assertName($name);
@@ -324,7 +318,7 @@ final class CompileStore {
      * @param mixed $payload 数据
      * @param string|null $context 配置上下文
      * @return bool
-     * @throws Exception 缓存名非法
+     * @throws CacheException 缓存名非法
      */
     public function save(string $name,string $fingerprint,mixed $payload,?string $context=null): bool {
         $name=$this->assertName($name);
@@ -342,7 +336,7 @@ final class CompileStore {
      * @access public
      * @param string $name 缓存名
      * @return bool
-     * @throws Exception 缓存名非法
+     * @throws CacheException 缓存名非法
      */
     public function invalidate(string $name): bool {
         return $this->removeFile($this->path($name));
@@ -354,7 +348,7 @@ final class CompileStore {
      * @access public
      * @param string|null $name 缓存名(null = 全部)
      * @return bool
-     * @throws Exception 缓存名非法
+     * @throws CacheException 缓存名非法
      */
     public function clear(?string $name=null): bool {
         if($name!==null)
@@ -628,7 +622,7 @@ final class CompileStore {
      *
      * @access private
      * @return string
-     * @throws Exception 缓存路径非法
+     * @throws CacheException 缓存路径非法
      */
     private function cacheRoot(): string {
         $path=$this->config()->get('cache.path');
@@ -657,7 +651,7 @@ final class CompileStore {
      * @access private
      * @param string $dir 目录
      * @return void
-     * @throws Exception 目录创建失败
+     * @throws CacheException 目录创建失败
      */
     private function ensureDirectory(string $dir): void {
         if(is_dir($dir))
@@ -666,7 +660,7 @@ final class CompileStore {
         if($mode<=0)
             $mode=0755;
         if(!@mkdir($dir,$mode,true)&&!is_dir($dir))
-            throw new Exception('Cache directory create failed: '.$dir,self::ERROR_DIRECTORY_FAILED,array(
+            throw new CacheException('Cache directory create failed: '.$dir,0,array(
                 'dir'=>$dir
             ));
     }
@@ -677,11 +671,11 @@ final class CompileStore {
      * @access private
      * @param string $name 缓存名
      * @return string
-     * @throws Exception 缓存名非法
+     * @throws CacheException 缓存名非法
      */
     private function assertName(string $name): string {
         if(preg_match('/^[a-zA-Z0-9_-]+$/',$name)!==1)
-            throw new Exception('Compile cache name is invalid.',self::ERROR_INVALID_NAME,array(
+            throw new CacheException('Compile cache name is invalid.',0,array(
                 'name'=>$name
             ));
         return $name;

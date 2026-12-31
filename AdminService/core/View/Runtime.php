@@ -2,7 +2,7 @@
 
 namespace AdminService\View;
 
-use AdminService\Exception;
+use AdminService\exception\ViewException;
 
 use function array_key_exists;
 use function array_slice;
@@ -139,7 +139,7 @@ final class Runtime {
      * @param mixed $value 值
      * @param bool $escape 是否转义 HTML
      * @return string
-     * @throws Exception 值无法 JSON 编码
+     * @throws ViewException 值无法 JSON 编码
      */
     private static function render(mixed $value,bool $escape): string {
         if(is_scalar($value)) {
@@ -150,7 +150,7 @@ final class Runtime {
             return '';
         $json=json_encode($value,JSON_UNESCAPED_UNICODE);
         if($json===false)
-            throw new Exception('Template value cannot be encoded as JSON: '.json_last_error_msg(),100305);
+            throw new ViewException('Template value cannot be encoded as JSON: '.json_last_error_msg());
         return $escape?htmlspecialchars($json,ENT_QUOTES,'UTF-8'):$json;
     }
 

@@ -10,7 +10,7 @@ use base\Attribute\RouteGroup;
 use base\ExecutionFlow;
 use base\RoutingInterface;
 use AdminService\ContextStorage;
-use AdminService\Exception;
+use AdminService\exception\RouteException;
 use AdminService\Pipeline;
 use AdminService\RequestContext;
 use ReflectionAttribute;
@@ -189,7 +189,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception
+     * @throws RouteException
      */
     public function get(string $path,mixed $handler): RouteItem {
         return $this->add(array(Method::GET),$path,$handler);
@@ -202,7 +202,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception
+     * @throws RouteException
      */
     public function post(string $path,mixed $handler): RouteItem {
         return $this->add(array(Method::POST),$path,$handler);
@@ -215,7 +215,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception
+     * @throws RouteException
      */
     public function put(string $path,mixed $handler): RouteItem {
         return $this->add(array(Method::PUT),$path,$handler);
@@ -228,7 +228,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception
+     * @throws RouteException
      */
     public function patch(string $path,mixed $handler): RouteItem {
         return $this->add(array(Method::PATCH),$path,$handler);
@@ -241,7 +241,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception
+     * @throws RouteException
      */
     public function delete(string $path,mixed $handler): RouteItem {
         return $this->add(array(Method::DELETE),$path,$handler);
@@ -254,7 +254,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception
+     * @throws RouteException
      */
     public function options(string $path,mixed $handler): RouteItem {
         return $this->add(array(Method::OPTIONS),$path,$handler);
@@ -267,7 +267,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception
+     * @throws RouteException
      */
     public function any(string $path,mixed $handler): RouteItem {
         return $this->add(array(Method::ANY),$path,$handler);
@@ -281,7 +281,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception
+     * @throws RouteException
      * @throws \InvalidArgumentException 请求方法不是非空字符串或 Method 枚举
      */
     public function match(array $methods,string $path,mixed $handler): RouteItem {
@@ -296,7 +296,7 @@ final class Router implements RoutingInterface {
      * @param string $path 路由路径
      * @param mixed $handler 处理器
      * @return RouteItem
-     * @throws Exception 与已注册路由冲突
+     * @throws RouteException 与已注册路由冲突
      * @throws \InvalidArgumentException 请求方法不是非空字符串或 Method 枚举
      */
     public function add(array $methods,string $path,mixed $handler): RouteItem {
@@ -325,7 +325,7 @@ final class Router implements RoutingInterface {
      * @access private
      * @param RouteItem $route 待注册路由
      * @return void
-     * @throws Exception 冲突时抛出
+     * @throws RouteException 冲突时抛出
      */
     private function assertNoConflict(RouteItem $route): void {
         foreach($this->routes as $exists) {
@@ -333,7 +333,7 @@ final class Router implements RoutingInterface {
                 continue;
             if(!self::methodsIntersect($exists->getMethods(),$route->getMethods()))
                 continue;
-            throw new Exception('Route conflict.',-415,array(
+            throw new RouteException('Route conflict.',0,array(
                 'path'=>$route->getPath(),
                 'methods'=>$route->getMethods(),
                 'exists'=>array(
@@ -371,7 +371,7 @@ final class Router implements RoutingInterface {
      * @param array<string,mixed> $attributes 分组属性(prefix / middleware)
      * @param callable $callback 分组回调(接收本实例)
      * @return void
-     * @throws Exception 分组属性含未知键
+     * @throws RouteException 分组属性含未知键
      */
     public function group(array $attributes,callable $callback): void {
         $unknown=array();
@@ -379,7 +379,7 @@ final class Router implements RoutingInterface {
             if($key!=='prefix'&&$key!=='middleware')
                 $unknown[]=$key;
         if($unknown!==array())
-            throw new Exception('Unknown route group attribute.',-429,array(
+            throw new RouteException('Unknown route group attribute.',0,array(
                 'allowed'=>array('prefix','middleware'),
                 'unknown'=>$unknown
             ));
@@ -414,7 +414,7 @@ final class Router implements RoutingInterface {
      * @param array<string> $only 仅注册的动作(白名单)
      * @param array<string> $except 从全量标准动作中排除的动作
      * @return void
-     * @throws Exception
+     * @throws RouteException
      */
     public function resource(string $path,string $controller,array $only=array(),array $except=array()): void {
         $actions=$this->resolveResourceActions($controller,self::RESOURCE_ACTIONS,$only,$except);
@@ -436,7 +436,7 @@ final class Router implements RoutingInterface {
      * @param array<string> $only 仅注册的动作(白名单)
      * @param array<string> $except 从全量标准动作中排除的动作
      * @return void
-     * @throws Exception
+     * @throws RouteException
      */
     public function apiResource(string $path,string $controller,array $only=array(),array $except=array()): void {
         $actions=$this->resolveResourceActions($controller,self::API_RESOURCE_ACTIONS,$only,$except);
@@ -455,16 +455,16 @@ final class Router implements RoutingInterface {
      * @param array<string> $only 白名单
      * @param array<string> $except 黑名单
      * @return array<string>
-     * @throws Exception
+     * @throws RouteException
      */
     private function resolveResourceActions(string $controller,array $standard_actions,array $only,array $except): array {
         $reflection=$this->reflectClass($controller);
         if(!$reflection->isInstantiable())
-            throw new Exception('Route resource class must be instantiable.',-418,array(
+            throw new RouteException('Route resource class must be instantiable.',0,array(
                 'class'=>$controller
             ));
         if($only!==array()&&$except!==array())
-            throw new Exception('Route resource cannot specify both "only" and "except".',-418,array(
+            throw new RouteException('Route resource cannot specify both "only" and "except".',0,array(
                 'class'=>$controller
             ));
         $only=$this->normalizeResourceActions($only,$standard_actions);
@@ -480,7 +480,7 @@ final class Router implements RoutingInterface {
                     $actions[]=$action;
             }
             if($actions===array())
-                throw new Exception('Route resource has no actions to register.',-418,array(
+                throw new RouteException('Route resource has no actions to register.',0,array(
                     'class'=>$controller
                 ));
             $this->assertResourceActions($reflection,$actions);
@@ -494,7 +494,7 @@ final class Router implements RoutingInterface {
             $actions[]=$action;
         }
         if($actions===array())
-            throw new Exception('Route resource has no actions to register.',-418,array(
+            throw new RouteException('Route resource has no actions to register.',0,array(
                 'class'=>$controller
             ));
         return $actions;
@@ -506,15 +506,16 @@ final class Router implements RoutingInterface {
      * @access private
      * @param class-string $class 类名
      * @return ReflectionClass<object>
-     * @throws Exception 类不存在
+     * @throws RouteException 类不存在
      */
     private function reflectClass(string $class): ReflectionClass {
         try {
             return new ReflectionClass($class);
-        } catch(ReflectionException) {
-            throw new Exception('Class "'.$class.'" not found.',-418,array(
-                'class'=>$class
-            ));
+        } catch(ReflectionException $e) {
+            throw new RouteException('Class "'.$class.'" not found.',0,array(
+                'class'=>$class,
+                'error'=>$e->getMessage()
+            ),$e);
         }
     }
 
@@ -525,13 +526,13 @@ final class Router implements RoutingInterface {
      * @param array<string> $actions 调用方传入的过滤列表
      * @param array<string> $standard_actions 当前资源类型的标准动作
      * @return array<string>
-     * @throws Exception 存在非标准动作时抛出
+     * @throws RouteException 存在非标准动作时抛出
      */
     private function normalizeResourceActions(array $actions,array $standard_actions): array {
         $selected=array();
         foreach($actions as $action) {
             if(!is_string($action)||$action===''||!in_array($action,$standard_actions,true))
-                throw new Exception('Invalid route resource action "'.(is_string($action)?$action:gettype($action)).'".',-418,array(
+                throw new RouteException('Invalid route resource action "'.(is_string($action)?$action:gettype($action)).'".',0,array(
                     'action'=>$action,
                     'allowed'=>$standard_actions
                 ));
@@ -552,7 +553,7 @@ final class Router implements RoutingInterface {
      * @param ReflectionClass<object> $reflection 控制器反射
      * @param array<string> $actions 动作列表
      * @return void
-     * @throws Exception
+     * @throws RouteException
      */
     private function assertResourceActions(ReflectionClass $reflection,array $actions): void {
         foreach($actions as $action)
@@ -566,11 +567,11 @@ final class Router implements RoutingInterface {
      * @param ReflectionClass<object> $reflection 控制器反射
      * @param string $action 动作名
      * @return void
-     * @throws Exception
+     * @throws RouteException
      */
     private function assertResourceAction(ReflectionClass $reflection,string $action): void {
         if(!$reflection->hasMethod($action)||!$reflection->getMethod($action)->isPublic())
-            throw new Exception('Route resource action "'.$action.'" is missing or not public.',-418,array(
+            throw new RouteException('Route resource action "'.$action.'" is missing or not public.',0,array(
                 'class'=>$reflection->getName(),
                 'action'=>$action
             ));
@@ -584,7 +585,7 @@ final class Router implements RoutingInterface {
      * @param class-string $controller 控制器类名
      * @param array<string> $actions 最终动作集合(已按标准顺序归一化)
      * @return void
-     * @throws Exception
+     * @throws RouteException
      */
     private function registerResourceRoutes(string $path,string $controller,array $actions): void {
         $base='/'.trim($path,'/');
@@ -613,7 +614,7 @@ final class Router implements RoutingInterface {
                     $route=$this->delete($base.'/{id}',array($controller,'destroy'));
                     break;
                 default:
-                    throw new Exception('Invalid route resource action "'.$action.'".',-418,array(
+                    throw new RouteException('Invalid route resource action "'.$action.'".',0,array(
                         'action'=>$action
                     ));
             }
@@ -656,18 +657,18 @@ final class Router implements RoutingInterface {
      * @access public
      * @param string $file 路由文件路径
      * @return void
-     * @throws Exception 路由文件不存在或返回值不是可调用结构
+     * @throws RouteException 路由文件不存在或返回值不是可调用结构
      */
     public function load(string $file): void {
         if(!is_file($file))
-            throw new Exception('Route file not found.',-410,array(
+            throw new RouteException('Route file not found.',0,array(
                 'file'=>$file
             ));
         $real=realpath($file);
         $this->loaded_files[$real===false?$file:$real]=true;
         $definition=require $file;
         if(!is_callable($definition))
-            throw new Exception('Route file must return a callable.',-417,array(
+            throw new RouteException('Route file must return a callable.',0,array(
                 'file'=>$file
             ));
         $definition($this);
@@ -698,13 +699,13 @@ final class Router implements RoutingInterface {
      * @access public
      * @param array<class-string> $classes 控制器类名列表
      * @return void
-     * @throws Exception
+     * @throws RouteException
      * @throws \InvalidArgumentException 请求方法不是非空字符串或 Method 枚举
      */
     public function registerAttributes(array $classes): void {
         foreach($classes as $class) {
             if(!is_string($class))
-                throw new Exception('Route attribute class must be a class-string.',-418,array(
+                throw new RouteException('Route attribute class must be a class-string.',0,array(
                     'class'=>$class
                 ));
             $reflection=$this->reflectClass($class);
@@ -725,7 +726,7 @@ final class Router implements RoutingInterface {
             }
             if($resources!==array()) {
                 if(!$reflection->isInstantiable())
-                    throw new Exception('Route resource class must be instantiable.',-418,array(
+                    throw new RouteException('Route resource class must be instantiable.',0,array(
                         'class'=>$class
                     ));
                 $attributes=array();
@@ -1058,7 +1059,7 @@ final class Router implements RoutingInterface {
      *
      * @access public
      * @return void
-     * @throws Exception 存在重名
+     * @throws RouteException 存在重名
      */
     public function assertNamesUnique(): void {
         if($this->lazy)
@@ -1077,7 +1078,7 @@ final class Router implements RoutingInterface {
      *
      * @access public
      * @return array<array<string,mixed>>
-     * @throws Exception 非懒加载模式下路由项无法导出
+     * @throws RouteException 非懒加载模式下路由项无法导出
      */
     public function export(): array {
         if($this->lazy)
@@ -1096,7 +1097,7 @@ final class Router implements RoutingInterface {
      * @param bool $sorted 数据是否已按具体度排序
      * @param bool $lazy 是否延迟构造 RouteItem
      * @return void
-     * @throws Exception 路由数据非法或路由名重复
+     * @throws RouteException 路由数据非法或路由名重复
      */
     public function import(array $routes,bool $sorted=true,bool $lazy=true): void {
         // 懒加载数据会直接参与匹配, 必须先按构造 RouteItem 的规则规范化
@@ -1105,14 +1106,14 @@ final class Router implements RoutingInterface {
         if($lazy) {
             foreach($routes as $data) {
                 if(!is_array($data))
-                    throw new Exception('Invalid compiled route.',-423);
+                    throw new RouteException('Invalid compiled route.');
                 $route_data[]=RouteItem::normalizeData($data);
             }
             self::assertUniqueNamesData($route_data);
         } else {
             foreach($routes as $data) {
                 if(!is_array($data))
-                    throw new Exception('Invalid compiled route.',-423);
+                    throw new RouteException('Invalid compiled route.');
                 $route_objects[]=RouteItem::fromArray($data);
             }
             self::assertUniqueNamesRoutes($route_objects);
@@ -1153,7 +1154,7 @@ final class Router implements RoutingInterface {
      * @access private
      * @param array<array<string,mixed>> $route_data 规范化后的路由数据
      * @return void
-     * @throws Exception 存在重名
+     * @throws RouteException 存在重名
      */
     private static function assertUniqueNamesData(array $route_data): void {
         $index=array();
@@ -1162,7 +1163,7 @@ final class Router implements RoutingInterface {
             if(!is_string($name)||$name==='')
                 continue;
             if(isset($index[$name]))
-                throw new Exception('Duplicate route name.',-419,array(
+                throw new RouteException('Duplicate route name.',0,array(
                     'name'=>$name,
                     'path'=>(string)($data['path']??''),
                     'exists'=>(string)($route_data[$index[$name]]['path']??'')
@@ -1177,7 +1178,7 @@ final class Router implements RoutingInterface {
      * @access private
      * @param array<RouteItem> $routes 路由对象
      * @return void
-     * @throws Exception 存在重名
+     * @throws RouteException 存在重名
      */
     private static function assertUniqueNamesRoutes(array $routes): void {
         $index=array();
@@ -1186,7 +1187,7 @@ final class Router implements RoutingInterface {
             if($name===null||$name==='')
                 continue;
             if(isset($index[$name]))
-                throw new Exception('Duplicate route name.',-419,array(
+                throw new RouteException('Duplicate route name.',0,array(
                     'name'=>$name,
                     'path'=>$route->getPath(),
                     'exists'=>$index[$name]->getPath()
@@ -1508,20 +1509,20 @@ final class Router implements RoutingInterface {
      * @param string $name 路由名
      * @param array<string,mixed> $params 路径参数
      * @return string
-     * @throws Exception 路由名不存在或缺少路径参数
+     * @throws RouteException 路由名不存在或缺少路径参数
      */
     public function url(string $name,array $params=array()): string {
         if($this->lazy) {
             $index=$this->nameIndexData();
             if(!isset($index[$name]))
-                throw new Exception('Route name not found.',-411,array(
+                throw new RouteException('Route name not found.',0,array(
                     'name'=>$name
                 ));
             return $this->instantiateRoute($index[$name])->buildUri($params);
         }
         $index=$this->nameIndex();
         if(!isset($index[$name]))
-            throw new Exception('Route name not found.',-411,array(
+            throw new RouteException('Route name not found.',0,array(
                 'name'=>$name
             ));
         return $index[$name]->buildUri($params);
@@ -1533,7 +1534,7 @@ final class Router implements RoutingInterface {
      * @access public
      * @param string $name 路由名
      * @return bool
-     * @throws Exception 路由名重复
+     * @throws RouteException 路由名重复
      */
     public function has(string $name): bool {
         if($this->lazy)
@@ -1549,7 +1550,7 @@ final class Router implements RoutingInterface {
      *
      * @access private
      * @return array<string,RouteItem>
-     * @throws Exception 存在重名
+     * @throws RouteException 存在重名
      */
     private function nameIndex(): array {
         if($this->named!==null)
@@ -1560,7 +1561,7 @@ final class Router implements RoutingInterface {
             if($name===null)
                 continue;
             if(isset($index[$name]))
-                throw new Exception('Duplicate route name.',-419,array(
+                throw new RouteException('Duplicate route name.',0,array(
                     'name'=>$name,
                     'path'=>$route->getPath(),
                     'exists'=>$index[$name]->getPath()
@@ -1575,7 +1576,7 @@ final class Router implements RoutingInterface {
      *
      * @access private
      * @return array<string,int>
-     * @throws Exception 存在重名
+     * @throws RouteException 存在重名
      */
     private function nameIndexData(): array {
         if($this->named_data!==null)
@@ -1586,7 +1587,7 @@ final class Router implements RoutingInterface {
             if(!is_string($name))
                 continue;
             if(isset($index[$name]))
-                throw new Exception('Duplicate route name.',-419,array(
+                throw new RouteException('Duplicate route name.',0,array(
                     'name'=>$name,
                     'path'=>(string)($data['path']??''),
                     'exists'=>(string)($this->route_data[$index[$name]]['path']??'')

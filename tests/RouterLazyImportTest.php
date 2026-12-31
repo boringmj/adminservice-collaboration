@@ -405,6 +405,7 @@ class RouterLazyImportTest extends TestCase {
             $this->assertSame('path',$data['field']);
             $this->assertSame('/a/*/b',$data['route']);
             $this->assertNotNull($e->getPrevious());
+            $this->assertSame($e->getPrevious()->getMessage(),$data['error']);
         }
     }
 

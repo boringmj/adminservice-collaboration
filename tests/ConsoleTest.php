@@ -12,6 +12,7 @@ use AdminService\Console;
 use AdminService\Console\CommandRegistry;
 use AdminService\Console\Input;
 use AdminService\Console\Output;
+use AdminService\exception\ConsoleException;
 use AdminService\Runtime;
 use base\AbstractCommand;
 use base\Console\InputInterface;
@@ -189,9 +190,52 @@ class ConsoleTest extends TestCase {
     public function testRegistryRejectsConflicts(): void {
         $registry=new CommandRegistry();
         $registry->register($this->serverCommand());
-        $this->expectException(\AdminService\Exception::class);
         $registry->shortcut('server','server start');
-        $registry->finalize();
+        try {
+            $registry->finalize();
+            $this->fail('Expected ConsoleException.');
+        } catch(ConsoleException $e) {
+            $this->assertSame('Command shortcut conflicts with a command, alias or group: server',$e->getMessage());
+            $this->assertSame(array('shortcut'=>'server'),$e->getData());
+        }
+    }
+
+    /**
+     * 测试 ConsoleException 继承与数据保留
+     *
+     * @return void
+     */
+    public function testConsoleExceptionCarriesData(): void {
+        $e=new ConsoleException('console failed',0,array('command'=>'demo'));
+        $this->assertInstanceOf(\AdminService\Exception::class,$e);
+        $this->assertSame('console failed',$e->getMessage());
+        $this->assertSame(array('command'=>'demo'),$e->getData());
+    }
+
+    /**
+     * 测试 Console 初始化校验非法配置
+     *
+     * @return void
+     */
+    public function testConsoleInitRejectsInvalidConfig(): void {
+        $cases=array(
+            array('commands','invalid','console.commands must be an array.',array()),
+            array('commands',array(''),'console.commands contains an invalid class name.',array()),
+            array('commands',array(Output::class),'Console command must implement base\\CommandInterface: '.Output::class,array('command'=>Output::class)),
+            array('shortcuts','invalid','console.shortcuts must be an array.',array()),
+            array('shortcuts',array('demo'=>array('bad')),'console.shortcuts contains an invalid entry.',array())
+        );
+        foreach($cases as [$key,$value,$message,$data]) {
+            $app=$this->application(array($key=>$value));
+            $console=new Console($app,Output::buffer());
+            try {
+                $console->init();
+                $this->fail('Expected ConsoleException: '.$message);
+            } catch(ConsoleException $e) {
+                $this->assertSame($message,$e->getMessage());
+                $this->assertSame($data,$e->getData());
+            }
+        }
     }
 
     /**

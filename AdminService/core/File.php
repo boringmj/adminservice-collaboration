@@ -3,6 +3,7 @@
 namespace AdminService;
 
 use AdminService\Config\Repository;
+use AdminService\exception\FileException;
 use base\ConfigInterface;
 
 use Throwable;
@@ -35,21 +36,6 @@ use function unlink;
 
 
 final class File {
-
-    /**
-     * 错误码(每类失败使用唯一值)
-     */
-    private const ERROR_INVALID_NAME=-1;
-    private const ERROR_READ_FAILED=100101;
-    private const ERROR_DECODE_FAILED=100102;
-    private const ERROR_WRITE_FAILED=100103;
-    private const ERROR_ENCODE_FAILED=100104;
-    private const ERROR_DESTROY_NOT_INITIALIZED=100105;
-    private const ERROR_DESTROY_FAILED=100106;
-    private const ERROR_FILE_NOT_FOUND=100107;
-    private const ERROR_SAVE_NOT_INITIALIZED=100108;
-    private const ERROR_DIRECTORY_FAILED=100109;
-    private const ERROR_PARTIAL_WRITE=100110;
 
     /**
      * 配置(构造期可注入; 未注入时回落门面当前那份 —— 手工构造 / 测试用)
@@ -88,7 +74,7 @@ final class File {
      *
      * @access public
      * @param string $file_name 文件名称(不含扩展名和多余的路径)
-     * @throws \AdminService\Exception
+     * @throws FileException
      * @param ConfigInterface|null $config 配置契约实例(未注入时回落门面当前那份)
      */
     public function __construct(string $file_name,?ConfigInterface $config=null) {
@@ -102,7 +88,7 @@ final class File {
      * @access public
      * @param string $file_name 文件名称(不含扩展名和多余的路径)
      * @return void
-     * @throws \AdminService\Exception
+     * @throws FileException
      */
     public function init(string $file_name): void {
         $config=$this->config();
@@ -110,13 +96,13 @@ final class File {
         $ext_name=$config->get("data.ext_name");
         $dir_mode=$config->get("data.dir_mode");
         if(!preg_match('/^[a-zA-Z0-9_-]+$/',$file_name))
-            throw new Exception('File name is invalid',self::ERROR_INVALID_NAME);
+            throw new FileException('File name is invalid');
         $this->file_path=$base_path.'/'.$file_name.$ext_name;
         // 补全目录; 创建失败时转成受控异常, 不把 warning 留给全局错误栈
         $dir=dirname($this->file_path);
         if(!is_dir($dir)) {
             if(!@mkdir($dir,$dir_mode,true)&&!is_dir($dir))
-                throw new Exception("File directory create failed: $dir, please check the path permission.",self::ERROR_DIRECTORY_FAILED,array(
+                throw new FileException("File directory create failed: $dir, please check the path permission.",0,array(
                     'dir'=>$dir
                 ));
         }
@@ -129,22 +115,22 @@ final class File {
      *
      * @access private
      * @return void
-     * @throws \AdminService\Exception
+     * @throws FileException
      */
     private function read(): void {
         if(!is_file($this->file_path)) {
             $this->data=array();
             return;
         }
-        // 预期 I/O 失败统一抑制 warning, 由异常携带错误码; 避免污染全局错误栈
+        // 预期 I/O 失败统一抑制 warning, 由异常携带文件路径上下文; 避免污染全局错误栈
         $data=@file_get_contents($this->file_path);
         if($data===false)
-            throw new Exception("File read failed: $this->file_path, please check the file permission.",self::ERROR_READ_FAILED,array(
+            throw new FileException("File read failed: $this->file_path, please check the file permission.",0,array(
                 'file_path'=>$this->file_path
             ));
         $data=json_decode($data,true);
         if(!is_array($data))
-            throw new Exception("File decode failed: $this->file_path, please check the file content.",self::ERROR_DECODE_FAILED,array(
+            throw new FileException("File decode failed: $this->file_path, please check the file content.",0,array(
                 'file_path'=>$this->file_path
             ));
         $this->data=$data;
@@ -159,14 +145,14 @@ final class File {
      *
      * @access private
      * @return void
-     * @throws \AdminService\Exception
+     * @throws FileException
      */
     private function write(): void {
         if(empty($this->file_path))
-            throw new Exception("File not saved, please use init() to initialize.",self::ERROR_SAVE_NOT_INITIALIZED);
+            throw new FileException("File not saved, please use init() to initialize.");
         $data=json_encode($this->data);
         if($data===false)
-            throw new Exception("File encode failed: $this->file_path, please check the file content.",self::ERROR_ENCODE_FAILED,array(
+            throw new FileException("File encode failed: $this->file_path, please check the file content.",0,array(
                 'file_path'=>$this->file_path,
                 'json_error'=>json_last_error_msg()
             ));
@@ -176,7 +162,7 @@ final class File {
         if($stat!==false&&($stat['mode']&0170000)===0120000) {
             $resolved=realpath($target);
             if($resolved===false)
-                throw new Exception("File write failed: $this->file_path, cannot resolve symbolic link target.",self::ERROR_WRITE_FAILED,array(
+                throw new FileException("File write failed: $this->file_path, cannot resolve symbolic link target.",0,array(
                     'file_path'=>$this->file_path
                 ));
             $target=$resolved;
@@ -185,7 +171,7 @@ final class File {
         $mode=null;
         if($stat!==false&&($stat['mode']&0170000)===0100000) {
             if(($stat['mode']&0222)===0)
-                throw new Exception("File write failed: $this->file_path, please check the file permission.",self::ERROR_WRITE_FAILED,array(
+                throw new FileException("File write failed: $this->file_path, please check the file permission.",0,array(
                     'file_path'=>$this->file_path
                 ));
             $mode=$stat['mode']&0777;
@@ -196,14 +182,14 @@ final class File {
             $temp=dirname($target).'/.filetmp_'.bin2hex(random_bytes(8));
             $handle=@fopen($temp,'xb');
             if($handle===false)
-                throw new Exception("File write failed: $this->file_path, please check the file or directory permission.",self::ERROR_WRITE_FAILED,array(
+                throw new FileException("File write failed: $this->file_path, please check the file or directory permission.",0,array(
                     'file_path'=>$this->file_path
                 ));
             $created=true;
             try {
                 if($mode!==null&&$mode!==(0666&~umask())) {
                     if(!@chmod($temp,$mode))
-                        throw new Exception("File write failed: $this->file_path, please check the file permission.",self::ERROR_WRITE_FAILED,array(
+                        throw new FileException("File write failed: $this->file_path, please check the file permission.",0,array(
                             'file_path'=>$this->file_path,
                             'temp_path'=>$temp
                         ));
@@ -213,33 +199,33 @@ final class File {
                 $closed=@fclose($handle);
             }
             if(!$closed)
-                throw new Exception("File write failed: $this->file_path, please check the file or directory permission.",self::ERROR_WRITE_FAILED,array(
+                throw new FileException("File write failed: $this->file_path, please check the file or directory permission.",0,array(
                     'file_path'=>$this->file_path
                 ));
             if($written===false)
-                throw new Exception("File write failed: $this->file_path, please check the file or directory permission.",self::ERROR_WRITE_FAILED,array(
+                throw new FileException("File write failed: $this->file_path, please check the file or directory permission.",0,array(
                     'file_path'=>$this->file_path
                 ));
             if($written<$expected)
-                throw new Exception("File write incomplete: $this->file_path.",self::ERROR_PARTIAL_WRITE,array(
+                throw new FileException("File write incomplete: $this->file_path.",0,array(
                     'file_path'=>$this->file_path,
                     'expected'=>$expected,
                     'written'=>$written
                 ));
             if(!@rename($temp,$target))
-                throw new Exception("File write failed: $this->file_path, please check the file permission or whether the target is locked.",self::ERROR_WRITE_FAILED,array(
+                throw new FileException("File write failed: $this->file_path, please check the file permission or whether the target is locked.",0,array(
                     'file_path'=>$this->file_path,
                     'temp_path'=>$temp
                 ));
         } catch(Throwable $e) {
             if($created&&$temp!==null)
                 @unlink($temp);
-            if($e instanceof Exception)
+            if($e instanceof FileException)
                 throw $e;
-            throw new Exception("File write failed: $this->file_path, please check the file permission.",self::ERROR_WRITE_FAILED,array(
+            throw new FileException("File write failed: $this->file_path, please check the file permission.",0,array(
                 'file_path'=>$this->file_path,
                 'exception'=>$e->getMessage()
-            ));
+            ),$e);
         }
     }
 
@@ -265,7 +251,7 @@ final class File {
      * @param mixed $value 值
      * @param bool $save 是否立即保存
      * @return void
-     * @throws \AdminService\Exception
+     * @throws FileException
      */
     public function set(string|int $key,mixed $value,bool $save=false): void {
         $this->data[$key]=$value;
@@ -280,7 +266,7 @@ final class File {
      * @param string|int $key 键名
      * @param bool $save 是否立即保存
      * @return void
-     * @throws \AdminService\Exception
+     * @throws FileException
      */
     public function delete(string|int $key,bool $save=false): void {
         if(array_key_exists($key,$this->data))
@@ -295,7 +281,7 @@ final class File {
      * @access public
      * @param bool $save 是否立即保存
      * @return void
-     * @throws \AdminService\Exception
+     * @throws FileException
      */
     public function clear(bool $save=false): void {
         $this->data=array();
@@ -308,11 +294,11 @@ final class File {
      *
      * @access public
      * @return void
-     * @throws \AdminService\Exception
+     * @throws FileException
      */
     public function save(): void {
         if(empty($this->file_path))
-            throw new Exception("File not saved, please use init() to initialize.",self::ERROR_SAVE_NOT_INITIALIZED);
+            throw new FileException("File not saved, please use init() to initialize.");
         $this->write();
     }
 
@@ -321,29 +307,30 @@ final class File {
      *
      * @access public
      * @return void
-     * @throws \AdminService\Exception
+     * @throws FileException
      */
     public function destroy(): void {
         if(empty($this->file_path))
-            throw new Exception("File not destroyed, please use init() to initialize.",self::ERROR_DESTROY_NOT_INITIALIZED);
+            throw new FileException("File not destroyed, please use init() to initialize.");
         if(is_file($this->file_path)) {
             try {
                 if(!@unlink($this->file_path))
-                    throw new Exception("File destroy failed: $this->file_path, please check the file permission.",self::ERROR_DESTROY_FAILED,array(
+                    throw new FileException("File destroy failed: $this->file_path, please check the file permission.",0,array(
                         'file_path'=>$this->file_path
                     ));
                 $this->file_path=null;
                 $this->data=array();
             } catch(Throwable $e) {
-                if($e instanceof Exception)
+                if($e instanceof FileException)
                     throw $e;
-                throw new Exception("File destroy failed: $this->file_path, please check the file permission.",self::ERROR_DESTROY_FAILED,array(
-                    'file_path'=>$this->file_path
-                ));
+                throw new FileException("File destroy failed: $this->file_path, please check the file permission.",0,array(
+                    'file_path'=>$this->file_path,
+                    'exception'=>$e->getMessage()
+                ),$e);
             }
         }
         else
-            throw new Exception("File not found: $this->file_path, please check the file path.",self::ERROR_FILE_NOT_FOUND,array(
+            throw new FileException("File not found: $this->file_path, please check the file path.",0,array(
                 'file_path'=>$this->file_path
             ));
     }

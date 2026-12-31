@@ -2,7 +2,7 @@
 
 namespace AdminService\Cache;
 
-use AdminService\Exception;
+use AdminService\exception\CacheException;
 
 use function array_pop;
 use function count;
@@ -46,7 +46,7 @@ final class PathGuard {
      * @access public
      * @param string $path 已把反斜杠转为正斜杠并去掉尾部斜杠的缓存根
      * @return void
-     * @throws Exception 路径非法(100211)
+     * @throws CacheException 路径非法
      */
     public static function assertSafe(string $path): void {
         $normalized=array();
@@ -65,7 +65,7 @@ final class PathGuard {
         }
         $probe=implode('/',$normalized);
         if($probe===''||$probe==='.'||$probe==='..'||preg_match('#^(?:[a-zA-Z]:)?/*$#',$probe)===1)
-            throw new Exception('Cache path is invalid.',100211,array('path'=>$path));
+            throw new CacheException('Cache path is invalid.',0,array('path'=>$path));
         $cwd=getcwd();
         $key=$path.'|'.($cwd===false?'':$cwd);
         if(isset(self::$validated[$key]))
@@ -76,7 +76,7 @@ final class PathGuard {
         $real=rtrim(str_replace('\\','/',$real),'/');
         $current=$cwd===false?'':rtrim(str_replace('\\','/',$cwd),'/');
         if($real===''||$real===$current||preg_match('#^(?:[a-zA-Z]:)?/*$#',$real)===1)
-            throw new Exception('Cache path is invalid.',100211,array('path'=>$path));
+            throw new CacheException('Cache path is invalid.',0,array('path'=>$path));
         if(count(self::$validated)>=256)
             self::$validated=array();
         self::$validated[$key]=true;

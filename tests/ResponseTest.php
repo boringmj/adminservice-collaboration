@@ -7,6 +7,8 @@ use PHPUnit\Framework\TestCase;
 use AdminService\App;
 use AdminService\Config;
 use AdminService\Exception;
+use AdminService\exception\CookieException;
+use AdminService\exception\ResponseException;
 use AdminService\Http\HttpError;
 use AdminService\HttpRequest;
 use AdminService\Response;
@@ -360,11 +362,56 @@ class ResponseTest extends TestCase {
         try {
             $response->header('X-Test',"value\r\nInjected: 1");
             $this->fail('Header值包含CR/LF时应抛出异常');
-        } catch(Exception $e) {
-            $this->assertSame(100404,$e->getCode());
+        } catch(ResponseException $e) {
+            $this->assertInstanceOf(Exception::class,$e);
+            $this->assertSame('Header value contains CR/LF.',$e->getMessage());
+            $this->assertSame(array('value'=>"value\r\nInjected: 1"),$e->getData());
         }
-        $this->expectException(Exception::class);
-        $response->addHeader('X-Test',"value\nInjected: 1");
+        try {
+            $response->addHeader('X-Test',"value\nInjected: 1");
+            $this->fail('Header值包含换行时应抛出异常');
+        } catch(ResponseException $e) {
+            $this->assertSame('Header value contains CR/LF.',$e->getMessage());
+            $this->assertSame(array('value'=>"value\nInjected: 1"),$e->getData());
+        }
+    }
+
+    /**
+     * 测试非法Header名抛出响应异常
+     *
+     * @return void
+     */
+    public function testHeaderRejectsInvalidName(): void {
+        $response=new Response();
+        try {
+            $response->header('Bad:Name','value');
+            $this->fail('Header名包含冒号时应抛出异常');
+        } catch(ResponseException $e) {
+            $this->assertSame('Header name is invalid.',$e->getMessage());
+            $this->assertSame(array('name'=>'Bad:Name'),$e->getData());
+        }
+    }
+
+    /**
+     * 测试批量设置 Cookie 时包装非法选项并保留原始异常
+     *
+     * @return void
+     */
+    public function testCookiesWrapInvalidOptions(): void {
+        $response=new Response();
+        try {
+            $response->cookies(array('bad'=>array('expires'=>'abc')));
+            $this->fail('非法 Cookie 选项应抛出异常');
+        } catch(CookieException $e) {
+            $this->assertInstanceOf(Exception::class,$e);
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(\InvalidArgumentException::class,$previous);
+            $this->assertSame($previous->getMessage(),$e->getMessage());
+            $data=$e->getData();
+            $this->assertSame('bad',$data['cookie']);
+            $this->assertSame($previous->getMessage(),$data['error']);
+            $this->assertStringContainsString('expires',$data['error']);
+        }
     }
 
     /**

@@ -6,6 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 use AdminService\Cache\CompileStore;
 use AdminService\Config\Repository;
+use AdminService\exception\RouteException;
 use AdminService\Router\RouterFactory;
 use ReflectionMethod;
 use Tests\Fixtures\RouteCacheController;
@@ -646,9 +647,17 @@ class RouteCacheTest extends TestCase {
      */
     public function testDeclarationErrorFailsAssembly(): void {
         $this->writeRoutes('$router->get(\'/bad/{id}\',array(\\Tests\\Fixtures\\RouteCacheController::class,\'index\'))->bind(array(\'id\'=>\'not_a_param\'));');
-        $this->expectException(\AdminService\Exception::class);
-        $this->expectExceptionCode(-422);
-        (new RouterFactory())->get($this->config(true,'always'));
+        try {
+            (new RouterFactory())->get($this->config(true,'always'));
+            $this->fail('路由声明错误应在装配期抛出');
+        } catch(RouteException $e) {
+            $this->assertSame('Route parameter binding target is not a handler parameter.',$e->getMessage());
+            $this->assertSame(array(
+                'path'=>'/bad/{id}',
+                'name'=>'id',
+                'target'=>'not_a_param'
+            ),$e->getData());
+        }
     }
 
     /**
@@ -660,9 +669,19 @@ class RouteCacheTest extends TestCase {
      */
     public function testMissingHandlerClassFailsAssembly(): void {
         $this->writeRoutes('$router->get(\'/missing\',array(\'Tests\\Fixtures\\MissingRouteController\',\'index\'));');
-        $this->expectException(\AdminService\Exception::class);
-        $this->expectExceptionCode(-418);
-        (new RouterFactory())->get($this->config(true,'always'));
+        try {
+            (new RouterFactory())->get($this->config(true,'always'));
+            $this->fail('处理器类不可解析应在装配期抛出');
+        } catch(RouteException $e) {
+            $this->assertSame('Route handler cannot be resolved.',$e->getMessage());
+            $previous=$e->getPrevious();
+            $this->assertInstanceOf(\ReflectionException::class,$previous);
+            $this->assertSame(array(
+                'path'=>'/missing',
+                'handler'=>'Tests\\Fixtures\\MissingRouteController',
+                'error'=>$previous->getMessage()
+            ),$e->getData());
+        }
     }
 
     /**

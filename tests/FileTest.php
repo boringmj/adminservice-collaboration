@@ -9,6 +9,7 @@ use RuntimeException;
 use AdminService\Config\Repository;
 use AdminService\Exception;
 use AdminService\File;
+use AdminService\exception\FileException;
 
 use function chmod;
 use function clearstatcache;
@@ -129,8 +130,14 @@ class FileTest extends TestCase {
      */
     public function testWriteFailureThrowsException(): void {
         $file=new File('encode_failure',$this->config);
-        $this->expectException(Exception::class);
-        $file->set('bad',"\xB1\x31",true);
+        try {
+            $file->set('bad',"\xB1\x31",true);
+            $this->fail('Encoding failure should throw FileException.');
+        } catch(FileException $e) {
+            $this->assertStringContainsString('File encode failed',$e->getMessage());
+            $this->assertSame($this->dir.'/encode_failure.data.json',$e->getData()['file_path']);
+            $this->assertArrayHasKey('json_error',$e->getData());
+        }
     }
 
     /**
@@ -146,7 +153,7 @@ class FileTest extends TestCase {
         try {
             $file->set('bad',"\xB1\x31",true);
             $this->fail('Encoding failure should throw an exception.');
-        } catch(Exception) {
+        } catch(FileException) {
         }
 
         $this->assertSame($before,file_get_contents($path));
@@ -201,9 +208,14 @@ class FileTest extends TestCase {
             $property->setAccessible(true);
             $property->setValue($file,$scheme.'://file');
 
-            $this->expectException(Exception::class);
-            $this->expectExceptionCode(100106);
-            $file->destroy();
+            try {
+                $file->destroy();
+                $this->fail('Destroy failure should throw FileException.');
+            } catch(FileException $e) {
+                $this->assertSame('File destroy failed: '.$scheme.'://file, please check the file permission.',$e->getMessage());
+                $this->assertSame($scheme.'://file',$e->getData()['file_path']);
+                $this->assertNull($e->getPrevious());
+            }
         } finally {
             if(in_array($scheme,stream_get_wrappers(),true))
                 stream_wrapper_unregister($scheme);
@@ -211,7 +223,44 @@ class FileTest extends TestCase {
     }
 
     /**
-     * 目录创建失败必须抛受控异常, 且错误码唯一
+     * 删除抛出非框架异常时包装为文件销毁失败并保留 previous 与错误文本
+     * @return void
+     */
+    public function testDestroyThrowableIsWrappedAsDestroyFailure(): void {
+        $scheme='adminserviceunlinkfail';
+        if(in_array($scheme,stream_get_wrappers(),true))
+            stream_wrapper_unregister($scheme);
+        UnlinkFailureStream::$throwUnlink=true;
+        $registered=stream_wrapper_register($scheme,UnlinkFailureStream::class);
+        $this->assertTrue($registered,'无法注册删除异常测试流包装器');
+
+        try {
+            $file=new File('destroy_throw',$this->config);
+            $file->set('x',1,true);
+            $property=new ReflectionProperty(File::class,'file_path');
+            $property->setAccessible(true);
+            $property->setValue($file,$scheme.'://file');
+
+            try {
+                $file->destroy();
+                $this->fail('Destroy throwable should be wrapped as a file destroy failure.');
+            } catch(FileException $e) {
+                $this->assertSame('File destroy failed: '.$scheme.'://file, please check the file permission.',$e->getMessage());
+                $this->assertSame($scheme.'://file',$e->getData()['file_path']);
+                $this->assertSame('unlink failed',$e->getData()['exception']);
+                $previous=$e->getPrevious();
+                $this->assertInstanceOf(RuntimeException::class,$previous);
+                $this->assertSame('unlink failed',$previous->getMessage());
+            }
+        } finally {
+            UnlinkFailureStream::$throwUnlink=false;
+            if(in_array($scheme,stream_get_wrappers(),true))
+                stream_wrapper_unregister($scheme);
+        }
+    }
+
+    /**
+     * 目录创建失败必须抛受控异常并保留目录上下文
      * @return void
      */
     public function testDirectoryCreateFailureThrowsException(): void {
@@ -224,9 +273,13 @@ class FileTest extends TestCase {
                 'dir_mode'=>0755
             )
         ));
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100109);
-        new File('nested',$config);
+        try {
+            new File('nested',$config);
+            $this->fail('Directory create failure should throw FileException.');
+        } catch(FileException $e) {
+            $this->assertStringContainsString('File directory create failed: '.$blocked,$e->getMessage());
+            $this->assertSame($blocked,$e->getData()['dir']);
+        }
     }
 
     /**
@@ -245,9 +298,13 @@ class FileTest extends TestCase {
         ));
         try {
             $file=new File('write_target',$config);
-            $this->expectException(Exception::class);
-            $this->expectExceptionCode(100103);
-            $file->set('x',1,true);
+            try {
+                $file->set('x',1,true);
+                $this->fail('Write target failure should throw FileException.');
+            } catch(FileException $e) {
+                $this->assertStringContainsString('File write failed: '.$this->dir.'/write_target',$e->getMessage());
+                $this->assertSame($this->dir.'/write_target',$e->getData()['file_path']);
+            }
         } finally {
             if(is_dir($target))
                 rmdir($target);
@@ -255,15 +312,15 @@ class FileTest extends TestCase {
     }
 
     /**
-     * save() 未初始化使用独立错误码, 不与编码失败复用
+     * save() 未初始化抛 FileException
      * @return void
      */
-    public function testSaveUninitializedUsesOwnErrorCode(): void {
+    public function testSaveUninitializedThrowsFileException(): void {
         $file=new File('save_uninitialized',$this->config);
         $file->set('x',1,true);
         $file->destroy();
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100108);
+        $this->expectException(FileException::class);
+        $this->expectExceptionMessage('File not saved, please use init() to initialize.');
         $file->save();
     }
 
@@ -331,8 +388,11 @@ class FileTest extends TestCase {
             try {
                 $file->set('name','new',true);
                 $this->fail('Replace failure should throw an exception.');
-            } catch(Exception $e) {
-                $this->assertSame(100103,$e->getCode());
+            } catch(FileException $e) {
+                $this->assertStringContainsString('File write failed: '.$scheme.'://root/replace_failure.data.json',$e->getMessage());
+                $this->assertStringContainsString('target is locked',$e->getMessage());
+                $this->assertSame($scheme.'://root/replace_failure.data.json',$e->getData()['file_path']);
+                $this->assertArrayHasKey('temp_path',$e->getData());
             }
 
             $this->assertSame($before,file_get_contents($real_path));
@@ -378,8 +438,11 @@ class FileTest extends TestCase {
             try {
                 $file->set('name','new value that is long enough',true);
                 $this->fail('Partial temporary write should throw an exception.');
-            } catch(Exception $e) {
-                $this->assertSame(100110,$e->getCode());
+            } catch(FileException $e) {
+                $this->assertSame('File write incomplete: '.$scheme.'://root/partial_write.data.json.',$e->getMessage());
+                $this->assertSame($scheme.'://root/partial_write.data.json',$e->getData()['file_path']);
+                $this->assertArrayHasKey('expected',$e->getData());
+                $this->assertArrayHasKey('written',$e->getData());
             }
 
             $this->assertSame($before,file_get_contents($real_path));
@@ -425,8 +488,9 @@ class FileTest extends TestCase {
             try {
                 $file->set('name','new',true);
                 $this->fail('Temporary file open failure should throw an exception.');
-            } catch(Exception $e) {
-                $this->assertSame(100103,$e->getCode());
+            } catch(FileException $e) {
+                $this->assertSame('File write failed: '.$scheme.'://root/open_failure.data.json, please check the file or directory permission.',$e->getMessage());
+                $this->assertSame($scheme.'://root/open_failure.data.json',$e->getData()['file_path']);
             }
 
             $this->assertSame($before,file_get_contents($real_path));
@@ -472,8 +536,13 @@ class FileTest extends TestCase {
             try {
                 $file->set('name','new',true);
                 $this->fail('Rename throwable should be wrapped as a file write failure.');
-            } catch(Exception $e) {
-                $this->assertSame(100103,$e->getCode());
+            } catch(FileException $e) {
+                $this->assertSame('File write failed: '.$scheme.'://root/rename_throw.data.json, please check the file permission.',$e->getMessage());
+                $this->assertSame($scheme.'://root/rename_throw.data.json',$e->getData()['file_path']);
+                $this->assertSame('rename failed',$e->getData()['exception']);
+                $previous=$e->getPrevious();
+                $this->assertInstanceOf(RuntimeException::class,$previous);
+                $this->assertSame('rename failed',$previous->getMessage());
             }
 
             $this->assertSame($before,file_get_contents($real_path));
@@ -521,8 +590,9 @@ class FileTest extends TestCase {
             try {
                 $file->set('x',2,true);
                 $this->fail('Read-only target should reject replacement.');
-            } catch(Exception $e) {
-                $this->assertSame(100103,$e->getCode());
+            } catch(FileException $e) {
+                $this->assertSame('File write failed: '.$path.', please check the file permission.',$e->getMessage());
+                $this->assertSame($path,$e->getData()['file_path']);
             }
             $this->assertSame('{"x":1}',file_get_contents($path));
         } finally {
@@ -567,8 +637,9 @@ class FileTest extends TestCase {
             try {
                 $file->set('name','new',true);
                 $this->fail('Unresolvable symlink target should reject writing.');
-            } catch(Exception $e) {
-                $this->assertSame(100103,$e->getCode());
+            } catch(FileException $e) {
+                $this->assertSame('File write failed: '.$this->dir.'/dangling.data.json, cannot resolve symbolic link target.',$e->getMessage());
+                $this->assertSame($this->dir.'/dangling.data.json',$e->getData()['file_path']);
             }
             $this->assertTrue(is_link($link));
             $this->assertFalse(is_file($target));
@@ -579,7 +650,7 @@ class FileTest extends TestCase {
     }
 
     /**
-     * destroy() 后再保存走未初始化错误码
+     * destroy() 后再保存走未初始化异常
      *
      * @return void
      */
@@ -587,9 +658,21 @@ class FileTest extends TestCase {
         $file=new File('destroyed_set',$this->config);
         $file->set('x',1,true);
         $file->destroy();
-        $this->expectException(Exception::class);
-        $this->expectExceptionCode(100108);
+        $this->expectException(FileException::class);
+        $this->expectExceptionMessage('File not saved, please use init() to initialize.');
         $file->set('y',2,true);
+    }
+
+    /**
+     * FileException 继承通用异常基类并保留 data
+     *
+     * @return void
+     */
+    public function testFileExceptionExtendsBaseException(): void {
+        $exception=new FileException('文件失败',0,array('file_path'=>'target'));
+        $this->assertInstanceOf(Exception::class,$exception);
+        $this->assertSame(array('file_path'=>'target'),$exception->getData());
+        $this->assertNull($exception->getPrevious());
     }
 
 }
@@ -604,6 +687,12 @@ final class UnlinkFailureStream {
      * @var mixed
      */
     public $context;
+
+    /**
+     * 是否让 unlink() 抛出异常
+     * @var bool
+     */
+    public static bool $throwUnlink=false;
 
     /**
      * 提供文件 stat, 让 is_file() 认定目标存在
@@ -645,12 +734,14 @@ final class UnlinkFailureStream {
     }
 
     /**
-     * 固定返回删除失败
+     * 固定返回删除失败, 按开关抛异常
      *
      * @param string $path
      * @return bool
      */
     public function unlink(string $path): bool {
+        if(self::$throwUnlink)
+            throw new RuntimeException('unlink failed');
         return false;
     }
 

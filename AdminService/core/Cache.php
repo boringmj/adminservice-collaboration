@@ -7,6 +7,7 @@ use AdminService\Cache\EnvCache;
 use AdminService\Cache\PathGuard;
 use AdminService\Config\EnvSnapshot;
 use AdminService\Config\Repository;
+use AdminService\exception\CacheException;
 use base\CacheInterface;
 use base\CacheTarget;
 use UnitEnum;
@@ -81,21 +82,6 @@ use function var_export;
 final class Cache implements CacheInterface {
 
     /**
-     * 错误码(每类失败使用唯一值)
-     */
-    private const ERROR_INVALID_POOL=100201;
-    private const ERROR_INVALID_KEY=100202;
-    private const ERROR_DIRECTORY_FAILED=100203;
-    private const ERROR_ENCODE_FAILED=100204;
-    private const ERROR_WRITE_FAILED=100205;
-    private const ERROR_PARTIAL_WRITE=100206;
-    private const ERROR_LOCK_FAILED=100207;
-    private const ERROR_NOT_INTEGER=100208;
-    private const ERROR_SERIALIZE_FAILED=100209;
-    private const ERROR_INVALID_CLEAR_TARGET=100210;
-    private const ERROR_INVALID_PATH=100211;
-
-    /**
      * 缓存值遍历深度上限
      *
      * - 超过上限按不可缓存处理, 避免深层结构绕过对象与资源检查
@@ -121,7 +107,7 @@ final class Cache implements CacheInterface {
      * @access public
      * @param ConfigInterface|null $config 配置契约实例(未注入时回落门面当前那份)
      * @param string|null $pool 缓存池(null = `cache.default_pool`)
-     * @throws Exception 池名非法
+     * @throws CacheException 池名非法
      */
     public function __construct(?ConfigInterface $config=null,?string $pool=null) {
         $this->config=$config;
@@ -168,7 +154,7 @@ final class Cache implements CacheInterface {
      * @access public
      * @param string $pool 缓存池名
      * @return static
-     * @throws Exception 池名非法
+     * @throws CacheException 池名非法
      */
     public function scope(string $pool): static {
         return new static($this->config,$pool);
@@ -196,7 +182,7 @@ final class Cache implements CacheInterface {
      * @param int|null $ttl 过期秒数; null = 默认 TTL, <=0 = 永不过期
      * @param string|null $version 版本指纹
      * @return bool
-     * @throws Exception 值无法缓存或写入失败
+     * @throws CacheException 值无法缓存或写入失败
      */
     public function set(string $key,mixed $value,?int $ttl=null,?string $version=null): bool {
         $this->store($key,$value,$ttl,$version);
@@ -212,7 +198,7 @@ final class Cache implements CacheInterface {
      * @param mixed $value 缓存值
      * @param string|null $version 版本指纹
      * @return bool
-     * @throws Exception 值无法缓存或写入失败
+     * @throws CacheException 值无法缓存或写入失败
      */
     public function forever(string $key,mixed $value,?string $version=null): bool {
         return $this->set($key,$value,0,$version);
@@ -242,7 +228,7 @@ final class Cache implements CacheInterface {
      * @param callable $callback 回源回调(无参数)
      * @param string|null $version 版本指纹
      * @return mixed
-     * @throws Exception 回调后的值无法缓存
+     * @throws CacheException 回调后的值无法缓存
      */
     public function remember(string $key,?int $ttl,callable $callback,?string $version=null): mixed {
         $path=$this->entryPath($key);
@@ -283,7 +269,7 @@ final class Cache implements CacheInterface {
      * @param int $step 步长
      * @param int|null $ttl 键不存在时的过期秒数
      * @return int
-     * @throws Exception 缓存值不是整数或加锁失败
+     * @throws CacheException 缓存值不是整数或加锁失败
      */
     public function increment(string $key,int $step=1,?int $ttl=null): int {
         return $this->change($key,$step,$ttl);
@@ -297,7 +283,7 @@ final class Cache implements CacheInterface {
      * @param int $step 步长
      * @param int|null $ttl 键不存在时的过期秒数
      * @return int
-     * @throws Exception 缓存值不是整数或加锁失败
+     * @throws CacheException 缓存值不是整数或加锁失败
      */
     public function decrement(string $key,int $step=1,?int $ttl=null): int {
         return $this->change($key,0-$step,$ttl);
@@ -339,7 +325,7 @@ final class Cache implements CacheInterface {
      * @param int|null $ttl 过期秒数
      * @param string|null $version 版本指纹
      * @return bool
-     * @throws Exception 值无法缓存或写入失败
+     * @throws CacheException 值无法缓存或写入失败
      */
     public function setMultiple(iterable $values,?int $ttl=null,?string $version=null): bool {
         $written=false;
@@ -416,7 +402,7 @@ final class Cache implements CacheInterface {
      * @access public
      * @param CacheTarget|string|null $target 目标(枚举或名称; `route` 兼容 `routes`); null = 全部编译缓存
      * @return bool
-     * @throws Exception 目标名非法
+     * @throws CacheException 目标名非法
      */
     public function clearCompile(CacheTarget|string|null $target=null): bool {
         $root=$this->compileRoot();
@@ -443,7 +429,7 @@ final class Cache implements CacheInterface {
         }
         $resolved=$target instanceof CacheTarget?$target:CacheTarget::tryFromName($target);
         if($resolved===null)
-            throw new Exception('Cache compile target is invalid.',self::ERROR_INVALID_CLEAR_TARGET,array(
+            throw new CacheException('Cache compile target is invalid.',0,array(
                 'target'=>$target
             ));
         if($resolved===CacheTarget::Env) {
@@ -464,7 +450,7 @@ final class Cache implements CacheInterface {
             default=>null
         };
         if($file===null)
-            throw new Exception('Cache compile target is invalid.',self::ERROR_INVALID_CLEAR_TARGET,array(
+            throw new CacheException('Cache compile target is invalid.',0,array(
                 'target'=>$target
             ));
         $ok=$this->removeFile($root.'/'.$file);
@@ -522,7 +508,7 @@ final class Cache implements CacheInterface {
      * @param int|null $ttl 过期秒数
      * @param string|null $version 版本指纹
      * @return void
-     * @throws Exception
+     * @throws CacheException
      */
     private function store(string $key,mixed $value,?int $ttl,?string $version): void {
         $this->storeEntry($key,$value,$this->normalizeExpire($ttl),$version);
@@ -537,7 +523,7 @@ final class Cache implements CacheInterface {
      * @param int $expire 绝对过期时间(0 = 永不过期)
      * @param string|null $version 版本指纹
      * @return void
-     * @throws Exception
+     * @throws CacheException
      */
     private function storeEntry(string $key,mixed $value,int $expire,?string $version): void {
         $encoded=$this->encodeValue($value);
@@ -560,7 +546,7 @@ final class Cache implements CacheInterface {
      * @param int $step 步长
      * @param int|null $ttl 键不存在时的过期秒数
      * @return int
-     * @throws Exception
+     * @throws CacheException
      */
     private function change(string $key,int $step,?int $ttl): int {
         $path=$this->entryPath($key);
@@ -568,12 +554,12 @@ final class Cache implements CacheInterface {
         $lock_path=$path.'.lock';
         $handle=@fopen($lock_path,'c');
         if($handle===false)
-            throw new Exception('Cache lock open failed: '.$lock_path,self::ERROR_LOCK_FAILED,array(
+            throw new CacheException('Cache lock open failed: '.$lock_path,0,array(
                 'file_path'=>$lock_path
             ));
         if(!@flock($handle,LOCK_EX)) {
             @fclose($handle);
-            throw new Exception('Cache lock acquire failed: '.$lock_path,self::ERROR_LOCK_FAILED,array(
+            throw new CacheException('Cache lock acquire failed: '.$lock_path,0,array(
                 'file_path'=>$lock_path
             ));
         }
@@ -590,12 +576,12 @@ final class Cache implements CacheInterface {
                 elseif(is_string($current)&&preg_match('/^[+-]?\d+$/',$current)===1)
                     $value=$this->integerFromString($current,$key);
                 else
-                    throw new Exception('Cache value is not an integer: '.$key,self::ERROR_NOT_INTEGER,array(
+                    throw new CacheException('Cache value is not an integer: '.$key,0,array(
                         'key'=>$key
                     ));
                 $value+=$step;
                 if(!is_int($value))
-                    throw new Exception('Cache increment overflow: '.$key,self::ERROR_NOT_INTEGER,array(
+                    throw new CacheException('Cache increment overflow: '.$key,0,array(
                         'key'=>$key
                     ));
                 $expire=(int)($entry['expire']??0);
@@ -617,7 +603,7 @@ final class Cache implements CacheInterface {
      * @param string $value 整数字符串
      * @param string $key 缓存键
      * @return int
-     * @throws Exception 超出本机整数范围
+     * @throws CacheException 超出本机整数范围
      */
     private function integerFromString(string $value,string $key): int {
         $sign='';
@@ -632,7 +618,7 @@ final class Cache implements CacheInterface {
         $integer=(int)$value;
         $expected=($sign==='-'&&$digits!=='0'?'-':'').$digits;
         if((string)$integer!==$expected)
-            throw new Exception('Cache value is outside integer range: '.$key,self::ERROR_NOT_INTEGER,array(
+            throw new CacheException('Cache value is outside integer range: '.$key,0,array(
                 'key'=>$key
             ));
         return $integer;
@@ -659,7 +645,7 @@ final class Cache implements CacheInterface {
      * @access private
      * @param mixed $value 缓存值
      * @return array{0:bool,1:mixed} [是否序列化, 落盘值]
-     * @throws Exception 值不可缓存或不可序列化
+     * @throws CacheException 值不可缓存或不可序列化
      */
     private function encodeValue(mixed $value): array {
         if($this->isExportable($value))
@@ -668,7 +654,9 @@ final class Cache implements CacheInterface {
         try {
             $serialized=serialize($value);
         } catch(\Throwable $e) {
-            throw new Exception('Cache value serialize failed: '.$e->getMessage(),self::ERROR_SERIALIZE_FAILED);
+            throw new CacheException('Cache value serialize failed: '.$e->getMessage(),0,array(
+                'exception'=>$e->getMessage()
+            ),$e);
         }
         return array(true,base64_encode($serialized));
     }
@@ -710,21 +698,21 @@ final class Cache implements CacheInterface {
      * @param array<int,bool>|null $seen 已检查的对象(引用)
      * @param array<string,bool>|null $array_seen 已检查的数组引用(引用)
      * @return void
-     * @throws Exception 值不可缓存
+     * @throws CacheException 值不可缓存
      */
     private function assertCacheableValue(mixed $value,array|bool $allowed,int $depth=0,?array &$seen=null,?array &$array_seen=null): void {
         if($depth>=self::VALUE_SCAN_MAX_DEPTH)
-            throw new Exception('Cache value exceeds the scan depth limit.',self::ERROR_ENCODE_FAILED,array(
+            throw new CacheException('Cache value exceeds the scan depth limit.',0,array(
                 'max_depth'=>self::VALUE_SCAN_MAX_DEPTH
             ));
         if(is_resource($value)||$value instanceof Closure)
-            throw new Exception('Cache value contains a resource or closure.',self::ERROR_ENCODE_FAILED);
+            throw new CacheException('Cache value contains a resource or closure.');
         // 枚举由 PHP 原生序列化, 不受对象反序列化白名单限制
         if($value instanceof UnitEnum)
             return;
         if(is_object($value)) {
             if($allowed!==true&&($allowed===false||!in_array(get_class($value),$allowed,true)))
-                throw new Exception('Cache value contains a class not allowed by cache.unserialize_allowed_classes.',self::ERROR_ENCODE_FAILED,array(
+                throw new CacheException('Cache value contains a class not allowed by cache.unserialize_allowed_classes.',0,array(
                     'allowed_classes'=>$allowed,
                     'class'=>get_class($value)
                 ));
@@ -912,7 +900,7 @@ final class Cache implements CacheInterface {
      * @param string $path 目标路径
      * @param array<string,mixed> $entry 条目
      * @return void
-     * @throws Exception
+     * @throws CacheException
      */
     private function writeEntry(string $path,array $entry): void {
         $dir=dirname($path);
@@ -922,13 +910,13 @@ final class Cache implements CacheInterface {
         $written=@file_put_contents($tmp,$content);
         if($written===false) {
             @unlink($tmp);
-            throw new Exception('Cache write failed: '.$path,self::ERROR_WRITE_FAILED,array(
+            throw new CacheException('Cache write failed: '.$path,0,array(
                 'file_path'=>$path
             ));
         }
         if($written<strlen($content)) {
             @unlink($tmp);
-            throw new Exception('Cache write incomplete: '.$path,self::ERROR_PARTIAL_WRITE,array(
+            throw new CacheException('Cache write incomplete: '.$path,0,array(
                 'file_path'=>$path,
                 'expected'=>strlen($content),
                 'written'=>$written
@@ -939,7 +927,7 @@ final class Cache implements CacheInterface {
             @unlink($path);
             if(!@rename($tmp,$path)) {
                 @unlink($tmp);
-                throw new Exception('Cache rename failed: '.$path,self::ERROR_WRITE_FAILED,array(
+                throw new CacheException('Cache rename failed: '.$path,0,array(
                     'file_path'=>$path
                 ));
             }
@@ -1287,11 +1275,11 @@ final class Cache implements CacheInterface {
      * @access private
      * @param string $pool 池名
      * @return void
-     * @throws Exception 池名非法
+     * @throws CacheException 池名非法
      */
     private static function assertPool(string $pool): void {
         if(preg_match('/^[a-zA-Z0-9_-]+$/',$pool)!==1)
-            throw new Exception('Cache pool name is invalid.',self::ERROR_INVALID_POOL,array(
+            throw new CacheException('Cache pool name is invalid.',0,array(
                 'pool'=>$pool
             ));
     }
@@ -1302,11 +1290,11 @@ final class Cache implements CacheInterface {
      * @access private
      * @param string $key 缓存键
      * @return void
-     * @throws Exception 键非法
+     * @throws CacheException 键非法
      */
     private function assertKey(string $key): void {
         if($key===''||strlen($key)>250||preg_match('/[\x00-\x1F\x7F]/',$key)===1)
-            throw new Exception('Cache key is invalid.',self::ERROR_INVALID_KEY,array(
+            throw new CacheException('Cache key is invalid.',0,array(
                 'key'=>$key
             ));
     }
@@ -1317,7 +1305,7 @@ final class Cache implements CacheInterface {
      * @access private
      * @param string $key 缓存键
      * @return string
-     * @throws Exception 键非法
+     * @throws CacheException 键非法
      */
     private function entryPath(string $key): string {
         $this->assertKey($key);
@@ -1391,7 +1379,7 @@ final class Cache implements CacheInterface {
      *
      * @access private
      * @return string
-     * @throws Exception 配置的缓存路径指向根目录或包含 `.` / `..` 段
+     * @throws CacheException 配置的缓存路径指向根目录或包含 `.` / `..` 段
      */
     private function cacheRoot(): string {
         $path=$this->config()->get('cache.path');
@@ -1410,7 +1398,7 @@ final class Cache implements CacheInterface {
      * @access private
      * @param string $dir 目录
      * @return void
-     * @throws Exception 目录创建失败
+     * @throws CacheException 目录创建失败
      */
     private function ensureDirectory(string $dir): void {
         if(is_dir($dir))
@@ -1419,7 +1407,7 @@ final class Cache implements CacheInterface {
         if($mode<=0)
             $mode=0755;
         if(!@mkdir($dir,$mode,true)&&!is_dir($dir))
-            throw new Exception('Cache directory create failed: '.$dir,self::ERROR_DIRECTORY_FAILED,array(
+            throw new CacheException('Cache directory create failed: '.$dir,0,array(
                 'dir'=>$dir
             ));
     }

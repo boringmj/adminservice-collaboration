@@ -3,6 +3,7 @@
 namespace AdminService;
 use AdminService\Config\Repository;
 use AdminService\Http\HttpError;
+use AdminService\exception\RouteException;
 use base\Attribute\AutowireProperty;
 use base\ConfigInterface;
 use base\Container as ContainerContract;
@@ -227,7 +228,7 @@ final class Route extends BaseRoute {
      * @param RouteItem $route 命中的路由
      * @param Response $response 当前请求响应
      * @return bool 是否继续执行处理器(false = 已应用 406)
-     * @throws Exception
+     * @throws RouteException
      */
     private function negotiateProduces(RouteItem $route,Response $response): bool {
         $produces=$route->getProduces();
@@ -267,7 +268,7 @@ final class Route extends BaseRoute {
      * @param RouteItem $route 命中的路由
      * @param Response $response 当前请求响应
      * @return void
-     * @throws Exception 响应类型不在 produces 中
+     * @throws RouteException 响应类型不在 produces 中
      */
     private function assertProduces(RouteItem $route,Response $response): void {
         $produces=$route->getProduces();
@@ -279,7 +280,7 @@ final class Route extends BaseRoute {
         $type=strtolower(trim(explode(';',$response->contentType(),2)[0]));
         if(in_array($type,$produces,true))
             return;
-        throw new Exception('Response content type "'.$type.'" is not declared by #[Produces] for route "'.$route->getPath().'".',-425,array(
+        throw new RouteException('Response content type "'.$type.'" is not declared by #[Produces] for route "'.$route->getPath().'".',0,array(
             'path'=>$route->getPath(),
             'type'=>$type,
             'produces'=>$produces
@@ -331,7 +332,7 @@ final class Route extends BaseRoute {
      * @access private
      * @param RouteItem $route 命中的路由
      * @return array
-     * @throws Exception|ReflectionException
+     * @throws RouteException|ReflectionException
      */
     private function controllerArgs(RouteItem $route): array {
         $attributes=$this->request->attributes();
@@ -347,7 +348,7 @@ final class Route extends BaseRoute {
         foreach($args as $name=>$value) {
             $target=$bindings[$name]??$name;
             if(array_key_exists($target,$mapped))
-                throw new Exception('Route parameter binding target is duplicated.',-422,array(
+                throw new RouteException('Route parameter binding target is duplicated.',0,array(
                     'name'=>$name,
                     'target'=>$target
                 ));

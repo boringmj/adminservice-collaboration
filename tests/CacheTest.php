@@ -11,6 +11,7 @@ use AdminService\Config\Bootstrapper;
 use AdminService\Config\Repository;
 use AdminService\Container;
 use AdminService\Exception;
+use AdminService\exception\CacheException;
 use AdminService\Runtime;
 use base\CacheInterface;
 use base\ConfigInterface;
@@ -282,7 +283,7 @@ class CacheTest extends TestCase {
     public function testIncrementRejectsIntegerStringOverflow(): void {
         $cache=new Cache($this->config);
         $cache->set('counter','9999999999999999999999999999999999999');
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         $cache->decrement('counter');
     }
 
@@ -295,7 +296,7 @@ class CacheTest extends TestCase {
         $cache=new Cache($this->config);
         $cache->set('text','abc');
 
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         $cache->increment('text');
     }
 
@@ -395,7 +396,7 @@ class CacheTest extends TestCase {
      */
     public function testObjectCacheRequiresAllowedClasses(): void {
         $cache=new Cache($this->config);
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         $cache->set('object',new CacheFixtureValue('demo',array()));
     }
 
@@ -408,7 +409,7 @@ class CacheTest extends TestCase {
         $cache=new Cache($this->makeConfig(array(
             'unserialize_allowed_classes'=>array('stdClass')
         )));
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         $cache->set('object',new CacheFixtureValue('demo',array()));
     }
 
@@ -423,7 +424,7 @@ class CacheTest extends TestCase {
         )));
         $outer=new \stdClass();
         $outer->inner=new CacheFixtureValue('nested',array());
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         $cache->set('object',$outer);
     }
 
@@ -453,7 +454,7 @@ class CacheTest extends TestCase {
         $value=new CacheFixtureValue('deep',array());
         for($i=0;$i<70;$i++)
             $value=array('n'=>$value);
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         $cache->set('deep',$value);
     }
 
@@ -525,7 +526,7 @@ class CacheTest extends TestCase {
         $value='leaf';
         for($i=0;$i<520;$i++)
             $value=array($value);
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         $this->expectExceptionMessage('scan depth limit');
         $cache->set('deep',$value);
     }
@@ -563,7 +564,7 @@ class CacheTest extends TestCase {
     public function testUnsupportedValueThrows(): void {
         $cache=new Cache($this->config);
 
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         $cache->set('closure',function(): void {
         });
     }
@@ -576,7 +577,7 @@ class CacheTest extends TestCase {
     public function testNestedResourceThrows(): void {
         $cache=new Cache($this->config);
         $handle=fopen('php://memory','r');
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
         try {
             $cache->set('resource',array('handle'=>$handle));
         } finally {
@@ -822,8 +823,9 @@ class CacheTest extends TestCase {
             try {
                 $cache->clearAll();
                 $this->fail('缓存路径 '.$path.' 应被拒绝');
-            } catch(Exception $e) {
-                $this->assertSame(100211,$e->getCode());
+            } catch(CacheException $e) {
+                $this->assertSame('Cache path is invalid.',$e->getMessage());
+                $this->assertSame(array('path'=>$path),$e->getData());
             }
             $this->assertFileExists($marker,'拒绝清理时不得删除任何文件');
         }
@@ -892,8 +894,9 @@ class CacheTest extends TestCase {
             try {
                 $store->inspect('routes');
                 $this->fail('编译缓存路径 '.$path.' 应被拒绝');
-            } catch(Exception $e) {
-                $this->assertSame(100211,$e->getCode());
+            } catch(CacheException $e) {
+                $this->assertSame('Cache path is invalid.',$e->getMessage());
+                $this->assertSame(array('path'=>$path),$e->getData());
             }
         }
     }
@@ -924,8 +927,9 @@ class CacheTest extends TestCase {
                 try {
                     $invalid->clearAll();
                     $this->fail('缓存路径 '.$bad.' 应被拒绝');
-                } catch(Exception $e) {
-                    $this->assertSame(100211,$e->getCode());
+                } catch(CacheException $e) {
+                    $this->assertSame('Cache path is invalid.',$e->getMessage());
+                    $this->assertSame(array('path'=>$bad),$e->getData());
                 }
             }
         }
@@ -1070,11 +1074,35 @@ class CacheTest extends TestCase {
         try {
             $cache->get('');
             $this->fail('空键应抛异常');
-        } catch(Exception) {
+        } catch(CacheException $e) {
+            $this->assertSame('Cache key is invalid.',$e->getMessage());
+            $this->assertSame(array('key'=>''),$e->getData());
         }
 
-        $this->expectException(Exception::class);
+        $this->expectException(CacheException::class);
+        $this->expectExceptionMessage('Cache pool name is invalid.');
         $cache->scope('bad pool');
+    }
+
+    /**
+     * 测试: 序列化失败包装为缓存异常并保留原始异常与错误文本
+     *
+     * @return void
+     */
+    public function testSerializeFailureWrapsPreviousAndData(): void {
+        $cache=new Cache($this->makeConfig(array(
+            'unserialize_allowed_classes'=>array(CacheFixtureSerializationFailure::class)
+        )));
+        try {
+            $cache->set('bad',new CacheFixtureSerializationFailure());
+            $this->fail('序列化失败应抛缓存异常');
+        } catch(CacheException $e) {
+            $this->assertInstanceOf(Exception::class,$e);
+            $this->assertSame('Cache value serialize failed: serialize boom',$e->getMessage());
+            $this->assertSame(array('exception'=>'serialize boom'),$e->getData());
+            $this->assertInstanceOf(\RuntimeException::class,$e->getPrevious());
+            $this->assertSame('serialize boom',$e->getPrevious()->getMessage());
+        }
     }
 
     /**
@@ -1110,6 +1138,22 @@ final class CacheFixtureValue {
         public string $name,
         public array $data=array()
     ) {
+    }
+
+}
+
+/**
+ * 序列化失败缓存测试值
+ */
+final class CacheFixtureSerializationFailure {
+
+    /**
+     * 序列化时抛出异常
+     *
+     * @return array<string,mixed>
+     */
+    public function __serialize(): array {
+        throw new \RuntimeException('serialize boom');
     }
 
 }

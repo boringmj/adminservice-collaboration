@@ -8,7 +8,6 @@ use AdminService\App;
 use AdminService\Config;
 use AdminService\Config\Repository;
 use AdminService\Container;
-use AdminService\Exception;
 use AdminService\HttpRequest;
 use AdminService\UploadFile;
 use AdminService\UploadFiles;
@@ -175,7 +174,7 @@ class UploadTest extends TestCase {
             )),
             'trustedFiles'=>true
         ),null,$config);
-        $this->expectException(Exception::class);
+        $this->expectException(UploadException::class);
         $this->expectExceptionMessage('Uploaded file size exceeded');
         $request->file('files');
     }
@@ -213,7 +212,7 @@ class UploadTest extends TestCase {
         $this->tempFiles[]=$source;
         $container=new Container();
         $container->bind(UploadFile::class,NotAnUploadFile::class);
-        $this->expectException(Exception::class);
+        $this->expectException(UploadException::class);
         $this->expectExceptionMessage('Upload file binding must return');
         new UploadFiles(sys_get_temp_dir(),array(
             'name'=>'wrong.txt',
@@ -413,7 +412,7 @@ class UploadTest extends TestCase {
         $source=tempnam(sys_get_temp_dir(),'upload_nonsapi_');
         file_put_contents($source,'x');
         $this->tempFiles[]=$source;
-        $this->expectException(Exception::class);
+        $this->expectException(UploadException::class);
         $this->expectExceptionMessage('Uploaded file is not a SAPI upload');
         new UploadFiles(sys_get_temp_dir(),array(
             'name'=>'plain.txt',
@@ -429,7 +428,7 @@ class UploadTest extends TestCase {
      * @return void
      */
     public function testMissingTempFileWithOkErrorThrows(): void {
-        $this->expectException(Exception::class);
+        $this->expectException(UploadException::class);
         $this->expectExceptionMessage('Uploaded temporary file is missing');
         new UploadFiles(sys_get_temp_dir(),array(
             'name'=>'gone.txt',

@@ -13,6 +13,8 @@ use base\Response as BaseResponse;
 use AdminService\ResponseProcessor\Http;
 use AdminService\Http\HttpError;
 use AdminService\exception\ClientDisconnectedException;
+use AdminService\exception\CookieException;
+use AdminService\exception\ResponseException;
 
 use function array_keys;
 use function array_map;
@@ -201,7 +203,7 @@ final class Response extends BaseResponse {
      * 当前内容协商策略
      *
      * - 配置同时接受 `NegotiationPolicy` 枚举与字符串
-     * - 非法值抛 `AdminService\Exception`(-427)
+     * - 非法值抛 `AdminService\exception\RouteException`
      *
      * @access private
      * @return NegotiationPolicy
@@ -340,7 +342,7 @@ final class Response extends BaseResponse {
         $values=is_array($value)?array_map('strval',$value):array($value);
         foreach($values as $item)
             if(str_contains($item,"\r")||str_contains($item,"\n"))
-                throw new Exception('Header value contains CR/LF.',100404,array(
+                throw new ResponseException('Header value contains CR/LF.',0,array(
                     'value'=>$item
                 ));
         return $values;
@@ -354,11 +356,11 @@ final class Response extends BaseResponse {
      * @access private
      * @param string $name Header名
      * @return void
-     * @throws Exception Header名非法
+     * @throws ResponseException Header名非法
      */
     private static function assertHeaderName(string $name): void {
         if($name===''||str_contains($name,"\r")||str_contains($name,"\n")||str_contains($name,':'))
-            throw new Exception('Header name is invalid.',100404,array(
+            throw new ResponseException('Header name is invalid.',0,array(
                 'name'=>$name
             ));
     }
@@ -396,7 +398,10 @@ final class Response extends BaseResponse {
                 try {
                     $options=CookieOptions::fromArray($value);
                 } catch(\InvalidArgumentException $e) {
-                    throw new Exception($e->getMessage(),100405,array('cookie'=>$name));
+                    throw new CookieException($e->getMessage(),0,array(
+                        'cookie'=>$name,
+                        'error'=>$e->getMessage()
+                    ),$e);
                 }
                 $this->cookies->set((string)($value['name']??$name),$options);
                 continue;

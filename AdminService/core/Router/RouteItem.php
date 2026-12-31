@@ -2,7 +2,7 @@
 
 namespace AdminService\Router;
 
-use AdminService\Exception;
+use AdminService\exception\RouteException;
 use AdminService\Pipeline;
 use BackedEnum;
 use UnitEnum;
@@ -161,7 +161,7 @@ final class RouteItem {
      * @param mixed $handler 处理器
      * @param mixed $middlewares 分组层中间件(类名 / 实例 / 数组 / 含 priority 的条目)
      * @param bool $compile_pattern 是否立即编译匹配正则(从缓存恢复时可跳过)
-     * @throws Exception 路径参数名重复或路径格式非法
+     * @throws RouteException 路径参数名重复或路径格式非法
      * @throws \InvalidArgumentException 请求方法不是非空字符串或 Method 枚举
      */
     public function __construct(
@@ -199,7 +199,7 @@ final class RouteItem {
      * @access public
      * @param array<string,mixed> $data 编译路由数据
      * @return void
-     * @throws Exception 数据字段非法
+     * @throws RouteException 数据字段非法
      */
     public static function validateData(array $data): void {
         self::normalizeData($data);
@@ -214,7 +214,7 @@ final class RouteItem {
      * @access public
      * @param array<string,mixed> $data 编译路由数据
      * @return array<string,mixed>
-     * @throws Exception 数据字段非法
+     * @throws RouteException 数据字段非法
      */
     public static function normalizeData(array $data): array {
         $route=isset($data['path'])&&is_string($data['path'])&&$data['path']!==''?$data['path']:null;
@@ -226,7 +226,7 @@ final class RouteItem {
             throw self::invalidData('pattern',$data['pattern']??null,$route);
         try {
             $data['path']=self::expandWildcard(self::normalizePath($data['path']));
-        } catch(Exception $e) {
+        } catch(RouteException $e) {
             throw self::invalidData('path',$data['path'],$route,$e);
         }
         $methods=array();
@@ -295,7 +295,7 @@ final class RouteItem {
                     $data['path'],
                     $data['handler']
                 );
-            } catch(Exception $e) {
+            } catch(RouteException $e) {
                 throw self::invalidData('path',$data['path'],$route,$e);
             }
             if(!isset($data['params'])||!is_array($data['params']))
@@ -316,14 +316,17 @@ final class RouteItem {
      * @param mixed $value 字段值
      * @param string|null $route 路由路径
      * @param \Throwable|null $previous 原始异常
-     * @return Exception
+     * @return RouteException
      */
-    private static function invalidData(string $field,mixed $value=null,?string $route=null,?\Throwable $previous=null): Exception {
-        return new Exception('Invalid compiled route item.',-423,array(
+    private static function invalidData(string $field,mixed $value=null,?string $route=null,?\Throwable $previous=null): RouteException {
+        $data=array(
             'field'=>$field,
             'value'=>$value,
             'route'=>$route
-        ),$previous);
+        );
+        if($previous!==null)
+            $data['error']=$previous->getMessage();
+        return new RouteException('Invalid compiled route item.',0,$data,$previous);
     }
 
     /**
@@ -481,7 +484,7 @@ final class RouteItem {
      * @access public
      * @param array<string,mixed> $params 路径参数
      * @return string
-     * @throws Exception 缺少路径参数
+     * @throws RouteException 缺少路径参数
      */
     public function buildUri(array $params=array()): string {
         // 枚举参数按 backing 值或 case 名称编码路径与额外查询参数
@@ -498,14 +501,14 @@ final class RouteItem {
             $literal=substr($this->path,$offset,$match['offset']-$offset);
             if(!array_key_exists($name,$params)) {
                 if(!$optional)
-                    throw new Exception('Missing route parameter.',-412,array(
+                    throw new RouteException('Missing route parameter.',0,array(
                         'path'=>$this->path,
                         'name'=>$name
                     ));
                 // 末尾可选参数成链: 省略某个之后, 更靠后的参数不得再提供
                 for($later=$index+1;$later<$count;$later++)
                     if(array_key_exists($matches[$later]['name'],$params))
-                        throw new Exception('Route parameter cannot be provided after an omitted optional one.',-412,array(
+                        throw new RouteException('Route parameter cannot be provided after an omitted optional one.',0,array(
                             'path'=>$this->path,
                             'omitted'=>$name,
                             'name'=>$matches[$later]['name']
@@ -678,13 +681,13 @@ final class RouteItem {
      * @param string $name 参数名
      * @param mixed $value 取值
      * @return string
-     * @throws Exception 取值不满足约束
+     * @throws RouteException 取值不满足约束
      */
     private function checkValue(string $name,mixed $value): string {
         $value=(string)$value;
         $constraint=$this->constraints[$name]??'[^/]+';
         if(preg_match('#^(?:'.$constraint.')$#u',$value)!==1)
-            throw new Exception('Route parameter does not match constraint.',-420,array(
+            throw new RouteException('Route parameter does not match constraint.',0,array(
                 'path'=>$this->path,
                 'name'=>$name,
                 'value'=>$value,
@@ -701,7 +704,7 @@ final class RouteItem {
      * @access public
      * @param array<string,string> $bindings 占位符名 => 控制器形参名
      * @return static
-     * @throws Exception 占位符不存在、目标名非法或目标重复
+     * @throws RouteException 占位符不存在、目标名非法或目标重复
      */
     public function bind(array $bindings): static {
         if($bindings===array())
@@ -710,12 +713,12 @@ final class RouteItem {
         $targets=array();
         foreach($merged as $source=>$target) {
             if(!is_string($source)||!is_string($target)||$source===''||$target==='')
-                throw new Exception('Route parameter binding must use non-empty string names.',-422,array(
+                throw new RouteException('Route parameter binding must use non-empty string names.',0,array(
                     'path'=>$this->path
                 ));
             $this->assertBindingSource($source);
             if(preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/',$target)!==1)
-                throw new Exception('Route parameter binding target is not a valid variable name.',-422,array(
+                throw new RouteException('Route parameter binding target is not a valid variable name.',0,array(
                     'path'=>$this->path,
                     'name'=>$source,
                     'target'=>$target
@@ -736,7 +739,7 @@ final class RouteItem {
      *
      * @access public
      * @return array<string,string> 占位符名 => 控制器形参名
-     * @throws Exception 绑定引用了不存在的占位符或目标形参
+     * @throws RouteException 绑定引用了不存在的占位符或目标形参
      * @throws ReflectionException 处理器无法反射
      */
     public function getBindings(): array {
@@ -752,7 +755,7 @@ final class RouteItem {
                 $declaration=$attribute->newInstance();
                 $source=$declaration->getName();
                 if(array_key_exists($source,$parameter_bindings))
-                    throw new Exception('Route parameter binding is declared more than once.',-422,array(
+                    throw new RouteException('Route parameter binding is declared more than once.',0,array(
                         'path'=>$this->path,
                         'name'=>$source
                     ));
@@ -764,7 +767,7 @@ final class RouteItem {
         foreach($bindings as $source=>$target) {
             $this->assertBindingSource($source);
             if(!array_key_exists($target,$parameter_names))
-                throw new Exception('Route parameter binding target is not a handler parameter.',-422,array(
+                throw new RouteException('Route parameter binding target is not a handler parameter.',0,array(
                     'path'=>$this->path,
                     'name'=>$source,
                     'target'=>$target
@@ -782,11 +785,11 @@ final class RouteItem {
      * @access private
      * @param string $source 占位符名
      * @return void
-     * @throws Exception 占位符不存在
+     * @throws RouteException 占位符不存在
      */
     private function assertBindingSource(string $source): void {
         if(!in_array($source,$this->params,true))
-            throw new Exception('Route parameter binding references an unknown parameter.',-422,array(
+            throw new RouteException('Route parameter binding references an unknown parameter.',0,array(
                 'path'=>$this->path,
                 'name'=>$source
             ));
@@ -799,11 +802,11 @@ final class RouteItem {
      * @param string $target 控制器形参名
      * @param array<string,true> $targets 已占用的目标
      * @return void
-     * @throws Exception 目标重复
+     * @throws RouteException 目标重复
      */
     private function assertUniqueBindingTarget(string $target,array $targets): void {
         if(array_key_exists($target,$targets))
-            throw new Exception('Route parameter binding target is duplicated.',-422,array(
+            throw new RouteException('Route parameter binding target is duplicated.',0,array(
                 'path'=>$this->path,
                 'target'=>$target
             ));
@@ -900,7 +903,7 @@ final class RouteItem {
      *     produces:array<string>,
      *     controller_middlewares:array<string|object>|null
      * }
-     * @throws Exception 参数绑定或处理器无法解析
+     * @throws RouteException 参数绑定或处理器无法解析
      */
     public function export(): array {
         return array(
@@ -928,7 +931,7 @@ final class RouteItem {
      * @access public
      * @param array<string,mixed> $data 缓存数据
      * @return self
-     * @throws Exception 数据字段非法
+     * @throws RouteException 数据字段非法
      */
     public static function fromArray(array $data): self {
         $data=self::normalizeData($data);
@@ -971,7 +974,7 @@ final class RouteItem {
      *
      * @access private
      * @return ReflectionFunctionAbstract
-     * @throws Exception 处理器无法反射或类/方法不存在
+     * @throws RouteException 处理器无法反射或类/方法不存在
      */
     private function handlerReflection(): ReflectionFunctionAbstract {
         $handler=$this->handler;
@@ -983,12 +986,13 @@ final class RouteItem {
             if(is_object($handler)&&method_exists($handler,'__invoke'))
                 return new ReflectionMethod($handler,'__invoke');
         } catch(ReflectionException $e) {
-            throw new Exception('Route handler cannot be resolved.',-418,array(
+            throw new RouteException('Route handler cannot be resolved.',0,array(
                 'path'=>$this->path,
-                'handler'=>is_array($handler)&&is_string($handler[0]??null)?$handler[0]:get_debug_type($handler)
+                'handler'=>is_array($handler)&&is_string($handler[0]??null)?$handler[0]:get_debug_type($handler),
+                'error'=>$e->getMessage()
             ),$e);
         }
-        throw new Exception('Route handler cannot be reflected.',-422,array(
+        throw new RouteException('Route handler cannot be reflected.',0,array(
             'path'=>$this->path
         ));
     }
@@ -999,11 +1003,11 @@ final class RouteItem {
      * @access public
      * @param string $name 路由名(不能为空字符串)
      * @return static
-     * @throws Exception 路由名为空字符串
+     * @throws RouteException 路由名为空字符串
      */
     public function name(string $name): static {
         if($name==='')
-            throw new Exception('Route name must not be empty.',-424,array(
+            throw new RouteException('Route name must not be empty.',0,array(
                 'path'=>$this->path
             ));
         $this->name=$name;
@@ -1189,7 +1193,7 @@ final class RouteItem {
      *
      * @access private
      * @return string
-     * @throws Exception 参数名重复、路径格式非法或可选参数位置有误
+     * @throws RouteException 参数名重复、路径格式非法或可选参数位置有误
      */
     private function compile(): string {
         $tokens=$this->tokenize();
@@ -1204,7 +1208,7 @@ final class RouteItem {
         $head=array_slice($tokens,0,$first);
         $last=array_pop($head);
         if($last===null||$last['type']!=='literal'||substr($last['value'],-1)!=='/')
-            throw new Exception('Optional route parameter must follow a `/` segment.',-416,array(
+            throw new RouteException('Optional route parameter must follow a `/` segment.',0,array(
                 'path'=>$this->path
             ));
         $pattern='';
@@ -1269,7 +1273,7 @@ final class RouteItem {
      * @access private
      * @param array<string,mixed> $token 令牌
      * @return string
-     * @throws Exception 参数名重复或字面量非法
+     * @throws RouteException 参数名重复或字面量非法
      */
     private function renderToken(array $token): string {
         if($token['type']==='literal')
@@ -1283,12 +1287,12 @@ final class RouteItem {
      * @access private
      * @param array<string,mixed> $token 参数令牌
      * @return string
-     * @throws Exception 参数名重复
+     * @throws RouteException 参数名重复
      */
     private function renderParam(array $token): string {
         $name=$token['name'];
         if(in_array($name,$this->params,true))
-            throw new Exception('Duplicate route parameter.',-413,array(
+            throw new RouteException('Duplicate route parameter.',0,array(
                 'path'=>$this->path,
                 'name'=>$name
             ));
@@ -1309,7 +1313,7 @@ final class RouteItem {
      * @param array<array<string,mixed>> $tokens 以首个可选参数起始的令牌序列
      * @param bool $root 是否为根级可选序列
      * @return string
-     * @throws Exception 可选参数序列格式非法
+     * @throws RouteException 可选参数序列格式非法
      */
     private function renderOptionalTail(array $tokens,bool $root=false): string {
         $count=count($tokens);
@@ -1318,7 +1322,7 @@ final class RouteItem {
             $token=$tokens[$i];
             $next=$tokens[$i+1]??null;
             if($token['type']!=='param'||!$token['optional']||($next!==null&&($next['type']!=='literal'||$next['value']!=='/')))
-                throw new Exception('Optional route parameters must form a `/` separated trailing sequence.',-416,array(
+                throw new RouteException('Optional route parameters must form a `/` separated trailing sequence.',0,array(
                     'path'=>$this->path
                 ));
             // 按路径顺序登记, 保证参数名列表与书写顺序一致
@@ -1340,13 +1344,13 @@ final class RouteItem {
      * @access private
      * @param string $pattern 拼接后的正则片段
      * @return string
-     * @throws Exception 约束中的正则非法
+     * @throws RouteException 约束中的正则非法
      */
     private function finalizePattern(string $pattern): string {
         $pattern='#^'.$pattern.'$#u';
         // 约束中的非法正则会让编译结果不可用, 在构造期拦下
         if(@preg_match($pattern,'')===false)
-            throw new Exception('Invalid route path constraint.',-414,array(
+            throw new RouteException('Invalid route path constraint.',0,array(
                 'path'=>$this->path
             ));
         return $pattern;
@@ -1360,11 +1364,11 @@ final class RouteItem {
      * @access private
      * @param string $literal 字面量
      * @return string
-     * @throws Exception 路径格式非法
+     * @throws RouteException 路径格式非法
      */
     private function quoteLiteral(string $literal): string {
         if(str_contains($literal,'{')||str_contains($literal,'}'))
-            throw new Exception('Invalid route path.',-414,array(
+            throw new RouteException('Invalid route path.',0,array(
                 'path'=>$this->path
             ));
         return preg_quote($literal,'#');
@@ -1378,7 +1382,7 @@ final class RouteItem {
      * @access private
      * @param string $path 原始路径
      * @return string
-     * @throws Exception 通配符不在末尾
+     * @throws RouteException 通配符不在末尾
      */
     private static function expandWildcard(string $path): string {
         $segments=explode('/',$path);
@@ -1386,7 +1390,7 @@ final class RouteItem {
         // 仅「自成一段的 `*`」才是通配糖, 约束内的 `*`(如 `.*`)不受影响
         foreach($segments as $index=>$segment) {
             if($segment==='*'&&$index!==$last)
-                throw new Exception('Wildcard must be the last path segment.',-421,array(
+                throw new RouteException('Wildcard must be the last path segment.',0,array(
                     'path'=>$path
                 ));
         }

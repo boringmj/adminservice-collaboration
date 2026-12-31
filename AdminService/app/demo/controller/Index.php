@@ -146,7 +146,7 @@ class Index extends Controller {
         $url='https://www.baidu.com';
         // 快速发起GET请求
         return HttpHelper::get($url,array(),30,function($code,$body,$headers,$error) {
-            throw new Exception("请求失败,详细请查看日志",500,array(
+            throw new Exception("请求失败,详细请查看日志",0,array(
                 'code'=>$code,
                 'body'=>$body,
                 'headers'=>$headers,

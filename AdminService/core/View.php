@@ -2,6 +2,7 @@
 
 namespace AdminService;
 
+use AdminService\exception\ViewException;
 use AdminService\View\AllowedRoots;
 use AdminService\View\Engine;
 use AdminService\View\Source\FileSource;
@@ -46,7 +47,7 @@ final class View extends BaseView {
      * @param string $template_path 模板文件路径
      * @param array<string,mixed> $data 需要传递给模板的数据
      * @return void
-     * @throws Exception 文件不存在、不可读或路径越界
+     * @throws ViewException 文件不存在、不可读或路径越界
      */
     public function init(string $template_path,array $data=array()): void {
         $real_path=$this->resolveAllowedPath($template_path);
@@ -86,12 +87,12 @@ final class View extends BaseView {
      *
      * @access public
      * @return string
-     * @throws Exception 未初始化、文件不存在、不可读或路径越界
+     * @throws ViewException 未初始化、文件不存在、不可读或路径越界
      */
     public function render(): string {
         if($this->source===null) {
             if(!isset($this->template_path)||$this->template_path==='')
-                throw new Exception('View not initialized.',100303);
+                throw new ViewException('View not initialized.');
             $this->init($this->template_path,$this->data);
         }
         $this->engine??=new Engine();
@@ -128,12 +129,12 @@ final class View extends BaseView {
      *
      * - 只允许 `app.path`、错误模板目录与 `view.allowed_paths` 下的普通文件
      * - 配置不可用时跳过校验并返回 null, 由 `FileSource` 自行检查
-     * - 允许根不可用、包装器路径与越界路径报 `100304`, 本地文件不存在或不是普通文件报 `100301`
+     * - 允许根不可用、包装器路径与越界路径, 以及本地文件不存在或不是普通文件, 均抛出 `ViewException`
      *
      * @access private
      * @param string $path 模板路径
      * @return string|null 真实路径
-     * @throws Exception 文件不存在、路径越界或不是普通文件
+     * @throws ViewException 文件不存在、路径越界或不是普通文件
      */
     private function resolveAllowedPath(string $path): ?string {
         $config=Config::repository();
@@ -141,17 +142,17 @@ final class View extends BaseView {
             return null;
         $roots=AllowedRoots::fromConfig($config);
         if($roots===array())
-            throw new Exception('Template allowed roots are unavailable.',100304,array(
+            throw new ViewException('Template allowed roots are unavailable.',0,array(
                 'template_path'=>$path
             ));
         $real=realpath($path);
         if($real===false) {
             // 包装器路径无法按本地路径判断存在性, 仍按路径策略拒绝
             if(str_contains($path,'://'))
-                throw new Exception('Template path must be a regular file under allowed roots.',100304,array(
+                throw new ViewException('Template path must be a regular file under allowed roots.',0,array(
                     'template_path'=>$path
                 ));
-            throw new Exception('Template file not found.',100301,array(
+            throw new ViewException('Template file not found.',0,array(
                 'template_path'=>$path
             ));
         }
@@ -159,13 +160,13 @@ final class View extends BaseView {
             $prefix=rtrim($root,'/\\').DIRECTORY_SEPARATOR;
             if($real===$root||str_starts_with($real,$prefix)) {
                 if(!is_file($real))
-                    throw new Exception('Template file not found.',100301,array(
+                    throw new ViewException('Template file not found.',0,array(
                         'template_path'=>$path
                     ));
                 return $real;
             }
         }
-        throw new Exception('Template path is outside allowed roots.',100304,array(
+        throw new ViewException('Template path is outside allowed roots.',0,array(
             'template_path'=>$path
         ));
     }

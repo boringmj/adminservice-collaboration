@@ -2,7 +2,7 @@
 
 namespace AdminService\Router;
 
-use AdminService\Exception;
+use AdminService\exception\RouteException;
 
 use function basename;
 use function class_exists;
@@ -38,7 +38,7 @@ final class AttributeScanner {
      * @access public
      * @param string $appPath 应用根目录(其下每个子目录视为一个应用)
      * @return array<class-string> 控制器类名列表
-     * @throws Exception 目录不可读或文件名与类名不一致
+     * @throws RouteException 目录不可读或文件名与类名不一致
      */
     public function scan(string $appPath): array {
         $classes=array();
@@ -46,7 +46,7 @@ final class AttributeScanner {
         $files=array();
         $apps=@scandir($root);
         if($apps===false)
-            throw new Exception('Controller directory not readable.',-426,array('path'=>$root));
+            throw new RouteException('Controller directory not readable.',0,array('path'=>$root));
         foreach($apps as $app) {
             if($app==='.'||$app==='..')
                 continue;
@@ -55,7 +55,7 @@ final class AttributeScanner {
                 continue;
             $entries=@scandir($controller);
             if($entries===false)
-                throw new Exception('Controller directory not readable.',-426,array('path'=>$controller));
+                throw new RouteException('Controller directory not readable.',0,array('path'=>$controller));
             foreach($entries as $entry)
                 if(str_ends_with($entry,'.php')&&is_file($controller.'/'.$entry))
                     $files[]=$controller.'/'.$entry;
@@ -72,7 +72,7 @@ final class AttributeScanner {
             // trait/interface 文件不参与路由注册, 但属正常文件, 不报错
             if(trait_exists($class)||interface_exists($class))
                 continue;
-            throw new Exception('Controller class not found.',-418,array(
+            throw new RouteException('Controller class not found.',0,array(
                 'file'=>$file,
                 'expected'=>$class
             ));

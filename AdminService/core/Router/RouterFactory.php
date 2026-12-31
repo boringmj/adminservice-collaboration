@@ -3,7 +3,7 @@
 namespace AdminService\Router;
 
 use AdminService\Cache\CompileStore;
-use AdminService\Exception;
+use AdminService\exception\RouteException;
 use base\ConfigInterface;
 use ReflectionClass;
 
@@ -79,7 +79,7 @@ final class RouterFactory {
      * @access public
      * @param ConfigInterface $config 当前配置(由调用方传入, 避免提供器自己摸门面)
      * @return Router
-     * @throws Exception
+     * @throws RouteException
      */
     public function get(ConfigInterface $config): Router {
         $route_key=$this->routeKey($config);
@@ -168,7 +168,7 @@ final class RouterFactory {
      * @access public
      * @param ConfigInterface $config 当前配置
      * @return Router
-     * @throws Exception
+     * @throws RouteException
      */
     public function live(ConfigInterface $config): Router {
         return $this->build($config);
@@ -182,7 +182,7 @@ final class RouterFactory {
      * @access public
      * @param ConfigInterface $config 当前配置
      * @return array<string,mixed>
-     * @throws Exception
+     * @throws RouteException
      */
     public function inspect(ConfigInterface $config): array {
         $store=$this->storeFor($config);
@@ -254,7 +254,7 @@ final class RouterFactory {
      * @access private
      * @param ConfigInterface $config 当前配置
      * @return Router
-     * @throws Exception
+     * @throws RouteException
      */
     private function loadOrBuild(ConfigInterface $config): Router {
         $store=$this->storeFor($config);
@@ -313,7 +313,7 @@ final class RouterFactory {
      * @access private
      * @param ConfigInterface $config 当前配置
      * @return Router
-     * @throws Exception
+     * @throws RouteException
      */
     private function build(ConfigInterface $config): Router {
         $router=new Router();
@@ -339,7 +339,7 @@ final class RouterFactory {
      * @param Router $router 路由表
      * @param string $path 路由文件或目录路径
      * @return void
-     * @throws Exception 路径不存在
+     * @throws RouteException 路径不存在
      */
     private function loadRoutes(Router $router,string $path): void {
         if(is_dir($path)) {
@@ -389,8 +389,9 @@ final class RouterFactory {
                 try {
                     $reflection=new ReflectionClass($class);
                 } catch(\Throwable $e) {
-                    throw new Exception('Route attribute class not found.',-418,array(
-                        'class'=>$class
+                    throw new RouteException('Route attribute class not found.',0,array(
+                        'class'=>$class,
+                        'error'=>$e->getMessage()
                     ),$e);
                 }
                 $file=$reflection->getFileName();
@@ -419,7 +420,7 @@ final class RouterFactory {
      * @access private
      * @param array<\AdminService\Router\RouteItem> $routes 路由列表
      * @return array<string,string>
-     * @throws Exception 处理器类不可解析
+     * @throws RouteException 处理器类不可解析
      */
     private function handlerSources(array $routes): array {
         $stats=array();
@@ -445,8 +446,9 @@ final class RouterFactory {
                 $reflection=new ReflectionClass($class);
                 $this->collectHandlerSource($reflection,$method,$stats);
             } catch(\Throwable $e) {
-                throw new Exception('Route handler class cannot be resolved.',-418,array(
-                    'class'=>$class
+                throw new RouteException('Route handler class cannot be resolved.',0,array(
+                    'class'=>$class,
+                    'error'=>$e->getMessage()
                 ),$e);
             }
         }
@@ -560,7 +562,7 @@ final class RouterFactory {
      * @param string $app_path 应用根目录
      * @param array<string,string> $stats 指纹表(引用)
      * @return void
-     * @throws Exception 应用根不可读
+     * @throws RouteException 应用根不可读
      */
     private function collectControllerStats(string $app_path,array &$stats): void {
         $root=rtrim($app_path,'/\\');
@@ -568,7 +570,7 @@ final class RouterFactory {
             return;
         $apps=@scandir($root);
         if($apps===false)
-            throw new Exception('Controller directory not readable.',-426,array('path'=>$root));
+            throw new RouteException('Controller directory not readable.',0,array('path'=>$root));
         foreach($apps as $app) {
             if($app==='.'||$app==='..')
                 continue;
@@ -590,12 +592,12 @@ final class RouterFactory {
      * @param string $file 文件
      * @param array<string,string> $stats 指纹表(引用)
      * @return void
-     * @throws Exception 文件不可读
+     * @throws RouteException 文件不可读
      */
     private function collectFileStats(string $file,array &$stats): void {
         $hash=@sha1_file($file);
         if($hash===false)
-            throw new Exception('Route source file not readable.',-426,array('file'=>$file));
+            throw new RouteException('Route source file not readable.',0,array('file'=>$file));
         $stats['file:'.$file]=$hash;
     }
 
@@ -605,13 +607,13 @@ final class RouterFactory {
      * @access private
      * @param string $dir 目录
      * @return array<string>
-     * @throws Exception 目录不可读
+     * @throws RouteException 目录不可读
      */
     private function listPhpFiles(string $dir): array {
         $dir=rtrim($dir,'/\\');
         $entries=@scandir($dir);
         if($entries===false)
-            throw new Exception('Route directory not readable.',-426,array('path'=>$dir));
+            throw new RouteException('Route directory not readable.',0,array('path'=>$dir));
         $files=array();
         foreach($entries as $entry)
             if(str_ends_with($entry,'.php'))

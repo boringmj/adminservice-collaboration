@@ -45,8 +45,10 @@ final class ContractResolver {
     private ?Closure $class_resolver=null;
 
     /**
-     * 按名称查已登记实例的回调(签名: string $name => object|null)
-     * @var (Closure(string):?object)|null
+     * 按名称查已登记实例的回调(签名: (string $name, ?string $contract): ?object)
+     *
+     * - 第二参数为查询契约名; 传入时额外校验该契约的绑定约束
+     * @var (Closure(string,?string):?object)|null
      */
     private ?Closure $instance_finder=null;
 
@@ -93,7 +95,7 @@ final class ContractResolver {
      * 设置已登记实例查找回调
      *
      * @access public
-     * @param callable(string):?object $finder 回调(接收名称, 返回已登记实例)
+     * @param callable(string,?string):?object $finder 回调(接收名称与查询契约名, 返回已登记实例)
      * @return void
      */
     public function setInstanceFinder(callable $finder): void {
@@ -149,7 +151,6 @@ final class ContractResolver {
     public function getBoundInstance(array $types,?string $key=null): ?object {
         $finder=$this->instance_finder;
         $class_resolver=$this->class_resolver;
-        $acceptor=$this->instance_acceptor;
         $factory_builder=$this->factory_builder;
         foreach($types as $type) {
             if($type===''||$type==='NULL'||$type==='mixed')
@@ -165,8 +166,8 @@ final class ContractResolver {
                 return $bound;
             $real=$class_resolver===null?$type:$class_resolver($type);
             if($real!==$type) {
-                $bound=$finder===null?null:$finder($real);
-                if($bound!==null&&($acceptor===null||$acceptor($bound,array($type))))
+                $bound=$finder===null?null:$finder($real,$type);
+                if($bound!==null)
                     return $bound;
             }
             // 闭包工厂绑定优先于自动实现类查找; 已登记实例仍优先

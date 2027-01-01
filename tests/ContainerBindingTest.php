@@ -706,6 +706,40 @@ class ContainerBindingTest extends TestCase {
         $this->assertInstanceOf(RegressionLocalNewBoth::class,$parent->make(RegressionLocalFirstInterface::class));
     }
 
+    /**
+     * 测试别名契约注入复用本地与祖先的真实类名实例
+     *
+     * @return void
+     */
+    public function testAliasInjectionReusesRegisteredTargetInstance(): void {
+        $local_target=new RegressionAliasTargetInstance();
+        $local=new Container();
+        $local->instance(RegressionAliasTarget::class,$local_target);
+        $local->alias(RegressionAliasContract::class,RegressionAliasTarget::class);
+        $this->assertSame($local_target,$local->make(RegressionAliasConsumer::class)->service);
+
+        $parent_target=new RegressionAliasTargetInstance();
+        $parent=new Container();
+        $parent->instance(RegressionAliasTarget::class,$parent_target);
+        $child=$parent->fork();
+        $child->alias(RegressionAliasContract::class,RegressionAliasTarget::class);
+        $this->assertSame($parent_target,$child->make(RegressionAliasConsumer::class)->service);
+    }
+
+    /**
+     * 测试别名契约注入仍按契约目标类过滤祖先旧实例
+     *
+     * @return void
+     */
+    public function testAliasInjectionFiltersMismatchedAncestorInstance(): void {
+        $parent=new Container();
+        $parent->instance(RegressionAliasTarget::class,new \stdClass());
+        $child=$parent->fork();
+        $child->alias(RegressionAliasContract::class,RegressionAliasTarget::class);
+        $service=$child->make(RegressionAliasConsumer::class)->service;
+        $this->assertInstanceOf(RegressionAliasTarget::class,$service);
+    }
+
 }
 
 /**
@@ -942,5 +976,31 @@ final class RegressionLocalNewAbstract extends RegressionLocalAbstractBase {
  */
 final class RegressionLocalAbstractConsumer {
     public function __construct(public RegressionLocalAbstractBase $service) {
+    }
+}
+
+/**
+ * 别名契约注入用例: 契约接口
+ */
+interface RegressionAliasContract {
+}
+
+/**
+ * 别名契约注入用例: 目标契约
+ */
+interface RegressionAliasTarget extends RegressionAliasContract {
+}
+
+/**
+ * 别名契约注入用例: 实现类
+ */
+final class RegressionAliasTargetInstance implements RegressionAliasTarget {
+}
+
+/**
+ * 别名契约注入用例: 消费者
+ */
+final class RegressionAliasConsumer {
+    public function __construct(public RegressionAliasContract $service) {
     }
 }

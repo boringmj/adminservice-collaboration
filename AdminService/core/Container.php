@@ -489,27 +489,37 @@ final class Container implements \base\Container {
      *
      * @access private
      * @param string $name 名称(类名 / 接口名 / 别名, 需已是真实类名或原名)
+     * @param string|null $contract 查询契约名; 传入时在按名称找到实例后额外校验其绑定约束
      * @param bool $from_ancestor 是否由子容器发起查找
      * @return object|null
      */
-    private function findInstance(string $name,bool $from_ancestor=false): ?object {
+    private function findInstance(string $name,?string $contract=null,bool $from_ancestor=false): ?object {
+        $instance=null;
         if(isset($this->container[$name])
             &&(!$from_ancestor||!$this->isFactoryCacheEntry($name))) {
             if(!$from_ancestor&&!isset($this->resolved_container[$name]))
-                return $this->container[$name];
-            $constraints=$this->binding_constraint_cache[$name]??$this->bindingConstraintFor($name);
-            if($constraints===array()||$this->acceptsBindingConstraintSet($this->container[$name],$constraints))
-                return $this->container[$name];
-        }
-        if($this->parent!==null
-            &&!isset($this->local_bindings[$name])) {
-            $instance=$this->parent->findInstance($name,true);
-            if($instance!==null) {
+                $instance=$this->container[$name];
+            else {
                 $constraints=$this->binding_constraint_cache[$name]??$this->bindingConstraintFor($name);
-                if($constraints===array()||$this->acceptsBindingConstraintSet($instance,$constraints))
-                    return $instance;
+                if($constraints===array()||$this->acceptsBindingConstraintSet($this->container[$name],$constraints))
+                    $instance=$this->container[$name];
             }
         }
+        if($instance===null
+            &&$this->parent!==null
+            &&!isset($this->local_bindings[$name])) {
+            $instance=$this->parent->findInstance($name,null,true);
+            if($instance!==null) {
+                $constraints=$this->binding_constraint_cache[$name]??$this->bindingConstraintFor($name);
+                if($constraints!==array()&&!$this->acceptsBindingConstraintSet($instance,$constraints))
+                    $instance=null;
+            }
+        }
+        if($instance===null||$contract===null||$contract===$name)
+            return $instance;
+        $constraints=$this->binding_constraint_cache[$contract]??$this->bindingConstraintFor($contract);
+        if($constraints===array()||$this->acceptsBindingConstraintSet($instance,$constraints))
+            return $instance;
         return null;
     }
 
@@ -579,9 +589,9 @@ final class Container implements \base\Container {
     private function acceptsBindingConstraintSet(object $object,array $constraints): bool {
         if($constraints===array())
             return true;
-        if($this->isExplicitInstance($object))
+        if($this->matchesBindingConstraints($object,$constraints))
             return true;
-        return $this->matchesBindingConstraints($object,$constraints);
+        return $this->isExplicitInstance($object);
     }
 
     /**
